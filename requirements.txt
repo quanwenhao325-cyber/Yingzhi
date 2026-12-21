@@ -1,0 +1,5 @@
+numpy==2.5.5
+skia-python==144.1
+imageio-ffmpeg==0.8.2
+sherpa-onnx==2.0.4
+pypdf==7.4.2
