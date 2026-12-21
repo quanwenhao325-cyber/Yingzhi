@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>映知 · 科普创作工作室</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>映知 2.1 · 科普创作工作室</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"></head>
 <body>
 <header><div class="bar wrap">
 <button id="logo"><svg viewBox="0 0 44 44" width="36" height="36"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#9593ff"/><stop offset="1" stop-color="#4c34d9"/></linearGradient></defs><rect x="1" y="1" width="42" height="42" rx="13" fill="url(#g)"/><path d="M12 11L22 17L12 23ZM12 26L21 21L12 34ZM21 9L36 21L21 34L26 21Z" fill="#fff"/></svg>映知</button>
@@ -7,11 +7,12 @@
 <button id="settings" aria-label="模型设置"><i data-i="gear"></i><span>模型设置</span><b id="linkDot"></b></button>
 </div></header>
 <main>
+<div id="legacy" class="wrap mini" hidden>当前仍是旧服务。如需高清配图和随镜配乐，请打开新版映知。原作品库保留在当前浏览器。</div>
 <div id="home" class="page wrap">
 <section class="hero">
 <div class="hintline"><i data-i="stars"></i> 科普视频创作</div>
 <h1>今天，想<span>弄懂</span>什么？</h1>
-<p class="sub">从一个问题出发，找到资料，做成有声动画。</p>
+<p class="sub">从一个问题出发，用照片、图解和旁白讲清原理。</p>
 <div class="composer">
 <textarea id="question" rows="2" maxlength="120" placeholder="比如，为什么会有极光？" aria-label="你的科学问题"></textarea>
 <div id="inputExtra" hidden><textarea id="note" rows="4" maxlength="30000" placeholder="在这里粘贴笔记，或导入文字版 PDF、TXT、MD"></textarea><div class="row"><button class="light" id="pick"><i data-i="upload"></i>选择文件</button><small id="fileInfo">最多 12 MB</small><button id="clearNote">移除</button></div></div>
@@ -22,6 +23,7 @@
 <label>目标秒数<input id="seconds" type="number" min="15" max="1800" value="60"></label>
 <label>默认配音<select id="defaultVoice"></select></label>
 <label>画幅<select id="defaultRatio"><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
+<label class="toggle" id="photoPref">联网匹配高清照片<input type="checkbox" id="autoPhotos" checked></label>
 </div><div class="mini">讲解层次和 15–1800 秒的目标时长用于 DeepSeek 写稿，成片以实际语音为准。公开模式只摘录可用内容。</div></div>
 <div class="row centered actions"><button class="soft" id="explore"><i data-i="search"></i>先看讲解</button><button class="primary" id="auto"><i data-i="movie"></i>一键生成视频</button></div>
 <div class="mini" id="privacy"></div>
@@ -60,6 +62,12 @@
 <label class="toggle">双语字幕<input id="bilingual" type="checkbox"></label>
 <button id="translate" class="soft wide" hidden>DeepSeek 翻译全部旁白</button>
 <label class="toggle">背景音乐<input id="music" type="checkbox"></label>
+<div id="scorePanel" class="score-panel">
+<div class="row"><strong>随镜配乐</strong><button class="muted push" id="audition"><i data-i="head"></i>试听配乐</button></div>
+<div id="cueStrip" aria-label="逐镜配乐"></div>
+<select id="mood" aria-label="当前分镜的配乐风格"><option value="auto">自动匹配</option></select>
+<label class="row balance">音乐音量<input id="musicLevel" type="range" min="0" max="180" step="5" value="100"><span id="mixLevel"></span></label>
+<small>随旁白自动降低音量</small></div>
 <label class="toggle">转场提示音<input id="chime" type="checkbox"></label>
 </div>
 <div id="visuals" class="panel" hidden>
@@ -73,13 +81,17 @@
 <p class="mini">专属动画使用固定构图。资料分镜可调整图解和关键词。拖动缩略图或用箭头排序。</p>
 </div>
 <div id="assets" class="panel" hidden>
-<b>为当前镜头配图</b>
+<div id="photoPanel"><div class="row"><strong>高清照片</strong><button class="muted push" id="autoFill">全片补图</button></div>
+<div class="row"><input id="photoQuery" maxlength="64" placeholder="如 aurora、猫咪" aria-label="照片关键词"><button class="soft" id="findPhoto">换图</button></div>
+<div id="roll"></div><div class="row" id="photoActions" hidden><button class="soft" id="leadPic">设为首图</button><button class="light" id="removePic">移除这张</button></div><p class="mini" id="credit"></p>
+<p class="mini">优先用本机猫咪图库。联网仅用关键词搜索 WordPress 和维基共享资源，使用前请核对来源。</p>
+</div><b>自选素材</b>
 <button class="light wide" id="own"><i data-i="upload"></i>导入图片或视频</button>
 <p class="mini">JPG、PNG、MP4、MOV 或 WebM，最多 50 MB。视频截取前 15 秒并静音循环。</p>
 <div class="row"><input id="keyword" placeholder="素材关键词，建议用英语"><button id="findClip" class="soft">找视频</button></div><div id="clipList"></div>
 <p class="mini">搜索 Wikimedia Commons 上标注为 CC0 或公有领域的片段。请核实授权和内容后使用。</p>
 <button class="light wide" id="paint">生成 AI 插画</button><button class="wide" id="resetAsset">还原图解</button>
-<div id="credit" class="mini"></div>
+<label class="toggle" id="fitWrap" hidden>完整显示导入素材<input type="checkbox" id="fit"></label>
 </div></section>
 <section class="paper"><div class="row"><h3>合成视频</h3><small class="push" id="format"></small></div>
 <p class="mini" id="estimate"></p><button class="primary wide" id="render"><i data-i="movie"></i>生成视频</button>

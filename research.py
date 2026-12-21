@@ -443,8 +443,8 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
     for step in range(total):
         target = round(count * (step + 1) / total) - round(count * step / total)
         prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。只输出如下 JSON，字段齐全：
-{"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
-每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
+{"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
+每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
         result = ai(
             prompt,
             dict(
@@ -478,6 +478,10 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
                     refs=r,
                     en=str(s.get("en", ""))[:400],
                     role="ask" if s.get("role") == "ask" else "answer",
+                    photoQuery=" ".join(
+                        re.findall(r"[a-zA-Z]+", str(s.get("photoQuery", "")))[:3]
+                    )[:50],
+                    tone=str(s.get("tone", ""))[:12],
                     diagram=str(s.get("diagram", "focus")),
                     labels=[str(l)[:10] for l in s.get("labels", [])[:3]],
                 )

@@ -520,7 +520,6 @@ def draw(d, i, p, width=1280, duration=7, caption=None):
         ](c, i, p, t)
     c.restore()
     name = BOOK[k][1] if k != "notes" else d.get("topic", "知识讲解")
-    txt(c, f"{i + 1:02}  /  {n:02}", 1209, 75, 24, INK, True, "right", 0.84)
     box(c, 68, 46, 29, 6, 3, GOLD)
     txt(c, name[:22], 110, 59, 21, GOLD, True, maxw=865)
     txt(

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from story import BOOK, preset, check
 from render import ROOT, generate
 from art import draw, sk
-import research, media, speech, cosmos
+import research, media, speech, cosmos, score, photos
 import pypdf
 
 jobs = {}
@@ -128,6 +128,11 @@ class Web(BaseHTTPRequestHandler):
                 return self.send(
                     dict(
                         lessons=lessons(),
+                        moods=score.MOODS,
+                        version="2.1",
+                        featured=json.loads((dest / "featured.json").read_text())
+                        if (dest / "featured.json").is_file()
+                        else None,
                         status=research.status(),
                         images=bool(
                             os.getenv("YINGZHI_IMAGE_URL")
@@ -190,24 +195,87 @@ class Web(BaseHTTPRequestHandler):
                 if data.get("speed", 1) not in (0.85, 1, 1.15):
                     raise ValueError("语速超出范围。")
                 samples, _ = speech.sentence(
-                    data["speaker"], data["text"][:220], data.get("speed", 1)
+                    data["speaker"],
+                    data["text"][:220],
+                    data.get("speed", 1),
+                    data.get("recording"),
                 )
                 return self.send(speech.raw_wav(samples), "audio/wav")
             d = check(data["project"])
             if d.get("theme", "深海蓝") not in ("深海蓝", "松石绿", "星云紫"):
                 raise ValueError("未知主题色。")
+            if self.path == "/photos":
+                j = data.get("index")
+                if j is not None and (type(j) != int or not 0 <= j < len(d["scenes"])):
+                    raise ValueError("请选择有效镜头。")
+                return self.send(
+                    dict(
+                        photos=photos.assign(
+                            d,
+                            j,
+                            data.get("keyword", "")[:64],
+                            data.get("online") is True,
+                        )
+                    )
+                )
+            if self.path == "/cues":
+                return self.send(
+                    dict(
+                        cues=[
+                            score.mood(s, i, len(d["scenes"]))
+                            for i, s in enumerate(d["scenes"])
+                        ]
+                    )
+                )
+            if self.path == "/score":
+                j = int(data["index"])
+                m = score.mood(d["scenes"][j], j, len(d["scenes"]))
+                a = score.phrase(
+                    m,
+                    round(
+                        min(
+                            14,
+                            max(
+                                3, len(d["scenes"][j]["text"]) / 4.4 / d.get("speed", 1)
+                            ),
+                        )
+                        * score.SR
+                    ),
+                    j,
+                    j == len(d["scenes"]) - 1,
+                )
+                return self.send(
+                    speech.raw_wav(a * float(d.get("musicLevel", 100)) / 50),
+                    "audio/wav",
+                )
             if self.path in ("/still", "/cover"):
                 i = int(data.get("index", 0))
                 cover = self.path == "/cover"
+                if data.get("rawPhoto") and d["scenes"][i].get("photos"):
+                    photo = photos.load(d["scenes"][i]["photos"][0]["id"])
+                    width = min(photo.width(), 1920 if data.get("large") else 320)
+                    im = photo.resize(
+                        width,
+                        round(width * photo.height() / photo.width()),
+                        sk.SamplingOptions(sk.FilterMode.kLinear),
+                    )
+                    return self.send(bytes(im.encodeToData(sk.kJPEG, 93)), "image/jpeg")
                 im = draw(
                     d,
                     i,
-                    0.54,
-                    1280 if cover else (960 if data.get("large") else 384),
+                    0.15 if d["scenes"][i].get("photos") or cover else 0.54,
+                    1920 if cover or data.get("large") else 480,
                     cover=cover,
+                    caption=(
+                        d["scenes"][i]["phrases"][0][1]
+                        if d.get("speaker") == "original"
+                        and d["scenes"][i].get("phrases")
+                        and d.get("ratio", "16:9") == "16:9"
+                        else None
+                    ),
                     media=media.frame(d["scenes"][i].get("asset"), 1),
                 )
-                return self.send(bytes(im.encodeToData(sk.kJPEG, 92)), "image/jpeg")
+                return self.send(bytes(im.encodeToData(sk.kJPEG, 95)), "image/jpeg")
             if self.path == "/render":
                 if not guard.acquire(blocking=False):
                     raise ValueError("已有任务在渲染，完成后再试。")

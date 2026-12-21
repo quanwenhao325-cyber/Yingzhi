@@ -132,7 +132,7 @@ def video(raw):
             "15",
             "-an",
             "-vf",
-            "fps=24,scale=960:540:force_original_aspect_ratio=decrease",
+            "fps=24,scale=1920:1080:force_original_aspect_ratio=decrease",
             "-q:v",
             "3",
             str(tmp / "%03d.jpg"),

@@ -39,7 +39,7 @@ async function api(url, body, raw = false) {
         body: raw ? body : JSON.stringify(body)
     } : {})
     if (!res.ok) throw Error((await res.json()).error || '请求失败')
-    return ['still', 'cover', 'listen'].includes(url) ? res.blob() : res.json()
+    return ['still', 'cover', 'listen', 'score'].includes(url) ? res.blob() : res.json()
 }
 
 
@@ -61,14 +61,15 @@ Object.assign(symbols, {
 document.querySelectorAll('i[data-i]').forEach(el => icon(el, el.dataset.i))
 const movie = $('movie'),
     all = s => Array.from(document.querySelectorAll(s))
-const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'captions', 'bilingual', 'host', 'chime']
+const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'musicLevel', 'captions', 'bilingual', 'host', 'chime']
 const defaults = {
     speaker: 'warm',
     ratio: '16:9',
     style: 'auto',
     speed: 1,
-    width: 1280,
-    music: false,
+    width: 1920,
+    music: true,
+    musicLevel: 100,
     captions: true,
     bilingual: false,
     host: false,
@@ -127,6 +128,7 @@ for (const k of ['speaker', 'defaultVoice'])
         if (k === 'speaker' || id !== 'english') $(k).add(new Option(s, id))
 
 function voiceNote(v) {
+    if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '将旁白发送至 DeepSeek，按字符计费。'
     return '旁白将发送至微软在线语音服务。'
@@ -142,6 +144,8 @@ function privacy() {
     const maxin = ($('scope').value === 'deep' ? 21000 : 11000) + 1000
     const approx = ((flash ? 2 : 9) * maxin * Math.ceil(n / 182) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
     $('privacy').textContent = (ds ? (note ? '将发送导入资料。' : '') + 'DeepSeek 约 ¥' + approx.toFixed(2) + ' / 稿，实际按量计费。' : note || engine === 'local' ? '资料在本地摘录。' : '百科原文摘录，AI 讲解可切换 DeepSeek。') + voiceNote($('defaultVoice').value)
+    $('photoPref').hidden = !config?.version || !!note || engine === 'local'
+    if (!$('photoPref').hidden && $('autoPhotos').checked) $('privacy').textContent += ' 仅用关键词联网配图，可在偏好中关闭。'
 }
 
 function status(state) {
@@ -247,7 +251,7 @@ handle('mic', () => {
     rec.start();
     $('mic').style.color = 'red'
 })
-for (const id of ['note', 'scope', 'seconds', 'defaultVoice']) $(id).oninput = privacy
+for (const id of ['note', 'scope', 'seconds', 'defaultVoice', 'autoPhotos']) $(id).oninput = privacy
 $('engine').onchange = () => {
     if ($('engine').value === 'local') {
         $('defaultVoice').value = 'local';
@@ -278,6 +282,8 @@ function lock(on) {
     busy = on
     all('#home button,#home select,#home textarea,#home input,#desk input:not([type=range]),#desk select,#desk textarea,#desk button:not(#full,#mute,#play),#library button,#learn button,#send,#settings').forEach(el => el.disabled = on)
     $('homeProgress').hidden = !on
+    if (!on)
+        for (const n of ['seek', 'mute', 'play']) $(n).disabled = !d?.movie
 }
 
 function install(doc) {
@@ -290,6 +296,7 @@ function install(doc) {
     else if (!doc.speaker && doc.kind === 'flight') d.speaker = 'local'
     delete d.voice
     at = 0;
+    cueList = []
     d.sources ??= [];
     d.history ??= []
     d.scenes.forEach((s, i) => {
@@ -315,6 +322,20 @@ async function start(instant) {
         const data = await api('plan', req)
         data.speaker = $('defaultVoice').value;
         data.ratio = $('defaultRatio').value
+        if (config.version) {
+            $('homeProgress').lastChild.textContent = '正在按分镜匹配高清照片…'
+            const online = !req.note && req.engine !== 'local' && $('autoPhotos').checked
+            try {
+                const found = await api('photos', {
+                    project: data,
+                    online
+                })
+                for (const [i, pics] of Object.entries(found.photos)) data.scenes[i].photos = pics
+                if (online && Object.keys(found.photos).length < data.scenes.length) notify('部分镜头未匹配到高清照片，已保留图解。可到「素材」换图。')
+            } catch {
+                notify('暂时无法配图，已保留讲解和图解。')
+            }
+        }
         install(data);
         show(instant ? 'desk' : 'read')
     } finally {
@@ -328,7 +349,7 @@ handle('auto', () => start(true))
 function release(el) {
     if (el.src?.startsWith('blob:')) URL.revokeObjectURL(el.src)
 }
-async function still(el, project, index = 0, large = false, cover = false) {
+async function still(el, project, index = 0, large = false, cover = false, rawPhoto = false) {
     const token = Symbol();
     el.token = token
     if (!project.scenes[index]?.text?.trim() || !project.scenes[index]?.title?.trim()) return
@@ -340,6 +361,7 @@ async function still(el, project, index = 0, large = false, cover = false) {
                 history: []
             },
             index,
+            rawPhoto,
             large
         })
         if (token !== el.token || !el.isConnected) return
@@ -363,8 +385,10 @@ function card(doc, tag, caption) {
 }
 
 function gallery() {
-    const names = group ? ['rain', 'sky', 'sound'] : ['hole', 'flight', 'moon']
+    const names = group ? (config.featured ? ['moon', 'rain', 'sky', 'sound'] : ['rain', 'sky', 'sound']) : ['hole', 'flight', 'moon']
+    if (config.featured && !group) names.splice(0, 3, 'featured', 'hole', 'flight')
     const label = {
+        featured: '动物行为',
         hole: '天文学',
         flight: '物理学',
         moon: '地月系统',
@@ -373,8 +397,9 @@ function gallery() {
         sound: '声学'
     }
     const sub = {
-        hole: '双人对谈 · 新版配音',
-        flight: '本地女声 · 初版对照',
+        featured: '本机原声 · 15 张实拍 · 随镜配乐',
+        hole: '双人对谈 · 随镜配乐',
+        flight: '本地女声 · 随镜配乐',
         moon: '月相演示 · 可编辑',
         rain: '水滴光路 · 可编辑',
         sky: '光的散射 · 可编辑',
@@ -382,10 +407,11 @@ function gallery() {
     }
     $('examples').replaceChildren()
     for (const k of names) {
-        const doc = config.lessons[k],
+        const doc = k === 'featured' ? config.featured : config.lessons[k],
             b = card(doc, label[k], sub[k])
         $('examples').append(b)
-        b.querySelector('img').src = '/thumb/' + k + '.jpg'
+        if (k === 'featured') still(b.querySelector('img'), doc)
+        else b.querySelector('img').src = '/thumb/' + k + '.jpg'
     }
 }
 handle('swap', () => {
@@ -456,6 +482,9 @@ function chooseTab(name) {
 all('[data-tab]').forEach(b => b.onclick = () => chooseTab(b.dataset.tab))
 
 function syncOptions() {
+    $('scorePanel').hidden = !config.version || !d.music
+    $('mixLevel').textContent = d.musicLevel + '%'
+    refreshCues()
     $('roleLabel').hidden = d.speaker !== 'duo'
     $('translation').hidden = $('translate').hidden = !d.bilingual && d.speaker !== 'english'
     $('voiceTip').textContent = voiceNote(d.speaker)
@@ -468,6 +497,8 @@ function syncOptions() {
 }
 
 function editor() {
+    $('speaker').querySelector('[value="original"]')?.remove()
+    if (d.speaker === 'original' || d.scenes.some(s => s.recording)) $('speaker').add(new Option('海星 · 本地原声', 'original'))
     $('name').value = d.topic
     for (const id of opts) {
         let el = $(id);
@@ -595,7 +626,8 @@ function select(i) {
     $('hold').value = s.hold || 0
     $('role').value = s.role || (i % 2 ? 'answer' : 'ask')
     $('sceneSource').innerHTML = s.refs?.length ? '出处 ' + refLinks(s) : '自定义分镜'
-    $('credit').innerHTML = s.credit ? link(s.credit.url, s.credit.title) + ' · ' + esc(s.credit.license) : s.asset ? '正在使用本地素材' : ''
+    showRoll(s);
+    showCue()
     $('audio').pause();
     $('audio').hidden = true
     const box = $('frames')
@@ -609,7 +641,7 @@ function select(i) {
 }
 for (const id of opts) $(id).onchange = () => {
     const el = $(id)
-    d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed'].includes(id) ? Number(el.value) : el.value
+    d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed', 'musicLevel'].includes(id) ? Number(el.value) : el.value
     if (id === 'bilingual' && d.bilingual) {
         d.captions = true;
         $('captions').checked = true
@@ -675,6 +707,7 @@ handle('listen', async () => {
     try {
         let result = await api('listen', {
             speaker,
+            recording: s.recording,
             text,
             speed: d.speed
         })
@@ -784,6 +817,8 @@ handle('own', () => $('assetFile').click())
 
 function applyAsset(scene, id, credit) {
     if (!d.scenes.includes(scene)) return
+    delete scene.photos;
+    scene.diagramOnly = !id;
     scene.asset = id;
     scene.credit = credit;
     invalidate(true);
@@ -897,9 +932,14 @@ $('jsonFile').onchange = action(async e => {
     delete p.movie;
     delete p.cuts;
     delete p.id
-    if (p.scenes.some(s => s.asset) && confirm('项目引用本机素材。若从其他电脑导入，可以移除素材并使用图解。是否移除？'))
+    if (p.scenes.some(s => s.asset || s.photos?.some(a => a.id?.length === 32) || s.recording) && confirm('项目引用本机素材。若从其他电脑导入，可以移除素材并使用图解。是否移除？'))
         for (let s of p.scenes) {
             delete s.asset;
+            if (s.photos?.some(a => a.id?.length === 32)) delete s.photos
+            if (s.recording) {
+                delete s.recording;
+                if (p.speaker === 'original') p.speaker = 'local'
+            }
             delete s.credit
         }
     install(p);
@@ -927,7 +967,7 @@ function copyTemplate() {
 }
 
 function bibliography() {
-    return [...d.sources, ...d.scenes.map(s => s.credit).filter(Boolean)].map((s, i) => '[' + (i + 1) + '] ' + s.title + '\n' + (s.url || '本地资料') + '\n' + (s.license || '') + (s.via?.startsWith('维基') ? 'Wikipedia 贡献者 · 原文节选及编辑 · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/' : '')).join('\n\n')
+    return [...d.sources, ...d.scenes.flatMap(s => [s.credit, ...(s.photos || [])]).filter(Boolean)].map((s, i) => '[' + (i + 1) + '] ' + s.title + '\n' + (s.url || '本地资料') + '\n' + (s.artist ? s.artist + ' · ' : '') + (s.license || '') + (s.via?.startsWith('维基') ? 'Wikipedia 贡献者 · 原文节选及编辑 · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/' : '')).join('\n\n')
 }
 handle('export', () => {
     validate();
@@ -943,7 +983,7 @@ handle('export', () => {
         const a = document.createElement('a');
         a.className = 'soft';
         a.textContent = label
-        if (d.movie && !(d.movie === 'flight' && ext === 'm4a')) {
+        if (d.movie) {
             a.href = '/media/' + d.movie + '.' + ext;
             a.download = d.topic + '.' + ext
         } else a.classList.add('off')
@@ -1086,12 +1126,198 @@ function learn() {
         learn()
     })
 }
+let cueList = [],
+    cueTimer, cueSeq = 0
+
+function refreshCues() {
+    if (!config.version) return
+    const seq = ++cueSeq
+    clearTimeout(cueTimer)
+    cueTimer = setTimeout(async () => {
+        try {
+            const r = await api('cues', {
+                project: d
+            })
+            if (seq === cueSeq) {
+                cueList = r.cues;
+                showCue()
+            }
+        } catch {}
+    }, 160)
+}
+
+function showCue() {
+    if (!config.version) return
+    const current = d.scenes[at]
+    $('mood').value = current.mood || 'auto'
+    $('mood').options[0].textContent = '自动 · ' + (config.moods[cueList[at]] || '按讲解匹配').split(' · ')[0]
+    $('cueStrip').replaceChildren()
+    d.scenes.forEach((s, i) => {
+        const b = document.createElement('button')
+        const type = cueList[i] || 'flow'
+        b.className = 'cue ' + type + (i === at ? ' active' : '')
+        b.title = s.title + ' · ' + (config.moods[type] || '')
+        b.setAttribute('aria-label', b.title)
+        b.setAttribute('aria-pressed', i === at ? 'true' : 'false')
+        b.style.flexGrow = Math.max(12, s.text.length)
+        b.onclick = () => {
+            if (!busy) $('frames').children[i]?.click()
+        }
+        $('cueStrip').append(b)
+    })
+}
+$('musicLevel').oninput = e => {
+    $('mixLevel').textContent = e.target.value + '%'
+}
+$('mood').onchange = e => {
+    const s = d.scenes[at]
+    if (e.target.value === 'auto') delete s.mood
+    else s.mood = e.target.value
+    invalidate()
+}
+handle('audition', async () => {
+    const s = d.scenes[at],
+        a = $('audio'),
+        b = $('audition')
+    if (s.mood === 'quiet' || d.musicLevel === 0) throw Error('当前镜头为静音，请更换配乐或调高音量。')
+    b.disabled = true;
+    movie.pause();
+    a.pause()
+    try {
+        const result = await api('score', {
+            project: d,
+            index: at
+        })
+        if (d.scenes[at] !== s || !d.music) return
+        release(a);
+        a.src = URL.createObjectURL(result);
+        a.hidden = false
+        await a.play()
+    } finally {
+        b.disabled = false
+    }
+})
+
+function showRoll(s) {
+    $('photoQuery').value = s.photoQuery || d.sources[0]?.english || d.topic
+    $('fitWrap').hidden = !config.version || !s.asset
+    $('fit').checked = !!s.fit
+    $('credit').innerHTML = s.credit ? link(s.credit.url, s.credit.title) + ' · ' + esc(s.credit.license) : s.asset ? '正在使用本地素材' : ''
+    const roll = $('roll')
+    $('photoActions').hidden = true
+    for (const f of roll.querySelectorAll('img')) release(f)
+    roll.replaceChildren()
+    if (!s.photos?.length) return
+    $('credit').innerHTML = s.photos.map((p, j) => link(p.url, (p.artist || '照片 ' + (j + 1)) + ' · ' + p.license)).join('<br>')
+    for (const [j, pic] of s.photos.entries()) {
+        const btn = document.createElement('button'),
+            img = document.createElement('img')
+        btn.title = '预览 · ' + pic.title
+        img.alt = '照片 ' + (j + 1)
+        btn.append(img);
+        roll.append(btn)
+        const single = {
+            ...d,
+            captions: false,
+            scenes: [{
+                ...s,
+                photos: [pic],
+                labels: [s.labels?.[j] || s.title]
+            }]
+        }
+        still(img, single, 0, false, false, true)
+        btn.onclick = () => {
+            movie.pause()
+            movie.hidden = true
+            $('photoActions').hidden = false
+            $('leadPic').disabled = j === 0
+            $('leadPic').onclick = () => {
+                if (!j || s !== d.scenes[at]) return
+                s.photos.unshift(...s.photos.splice(j, 1));
+                invalidate(true);
+                select(at)
+            }
+            $('removePic').onclick = () => {
+                if (s !== d.scenes[at]) return
+                s.photos.splice(j, 1)
+                if (!s.photos.length) {
+                    delete s.photos;
+                    s.diagramOnly = true
+                }
+                invalidate(true);
+                select(at)
+            }
+            all('#roll button').forEach(b => b.classList.toggle('selected', b === btn))
+            still($('still'), {
+                ...d,
+                scenes: [{
+                    ...s,
+                    photos: [pic],
+                    title: s.labels?.[j] || s.title,
+                    labels: [],
+                    text: s.phrases?.[j]?.[1] || s.text
+                }]
+            }, 0, true, false, true)
+        }
+    }
+}
+$('fit').onchange = () => {
+    d.scenes[at].fit = $('fit').checked;
+    invalidate()
+}
+async function photoMatch(one) {
+    const keyword = one ? $('photoQuery').value.trim() : ''
+    if (one && !keyword) throw Error('请输入照片关键词，建议用英文名词。')
+    const b = one ? $('findPhoto') : $('autoFill'),
+        text = b.textContent,
+        doc = d
+    lock(true);
+    movie.pause();
+    b.textContent = '匹配中…'
+    try {
+        const {
+            photos
+        } = await api('photos', {
+            project: d,
+            keyword,
+            index: one ? at : null,
+            online: true
+        })
+        if (d !== doc) return
+        if (!Object.keys(photos).length) throw Error('没有可补的高清照片，已保留原画面。可在单镜输入英文关键词后点「换图」。')
+        for (const [i, items] of Object.entries(photos)) {
+            const s = d.scenes[i]
+            delete s.asset;
+            delete s.credit;
+            delete s.diagramOnly
+            if (one) s.photoQuery = keyword
+            s.photos = items
+        }
+        invalidate(true);
+        select(at)
+        notify('已为 ' + Object.keys(photos).length + ' 镜匹配照片，点击缩略图查看。')
+    } finally {
+        lock(false);
+        b.textContent = text
+    }
+}
+handle('findPhoto', () => photoMatch(true))
+handle('autoFill', () => photoMatch(false))
+
 async function boot() {
     config = await api('init');
     status(config.status)
     if (config.status.connected) $('engine').value = 'deepseek'
     privacy();
-    install(config.lessons.hole);
+    if (!config.version) {
+        document.title = '映知 2.0 · 科普创作工作室'
+        defaults.music = false
+        $('legacy').hidden = false
+        $('photoPanel').hidden = true
+    }
+    for (const [id, label] of Object.entries(config.moods || {})) $('mood').add(new Option(label, id))
+    install(config.featured || config.lessons.hole);
+    if (location.hash === '#studio') show('desk')
     gallery()
 }
 boot().catch(e => notify('启动失败 · ' + e.message))

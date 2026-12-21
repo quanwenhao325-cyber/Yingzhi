@@ -1175,3 +1175,36 @@ body>#chat {
         padding: 13px
     }
 }
+
+.score-panel {
+    padding: 12px 14px;
+    background: #f6f6fe;
+    border-radius: 13px;
+    color: #343454;
+    font-size: 13px;
+}
+.score-panel select { margin-top: 8px; height: 38px; font-size: 13px; }
+.score-panel .muted, #photoPanel .muted { color: #5141cc; font-size: 13px; gap: 5px; padding: 2px 0; }
+.score-panel small {display:block; margin-top: 6px; font-size: 11px}
+#cueStrip { display:flex; gap:4px; margin:12px 0 6px; overflow-x:auto; padding:4px 2px }
+#cueStrip .cue { min-width:14px; flex-basis:0; border:none; height:14px; border-radius:4px; padding:0; background:#7497e8; opacity:.7 }
+#cueStrip .build { background:#e89941 }
+#cueStrip .alert { background:#de7365 }
+#cueStrip .wonder { background:#38ae94 }
+#cueStrip .warm { background:#a375cb }
+#cueStrip .space { background:#5749bd }
+#cueStrip .quiet { background:#b8bcc8 }
+#cueStrip .active { opacity:1; outline:1.5px solid #47418d;outline-offset:2px }
+.balance { margin-top:11px;font-size:12px;gap:6px;white-space:nowrap }
+.balance input {min-width:32px;width:100%; accent-color:#6553dd;cursor:pointer}
+.balance span { min-width:34px;text-align:right;font-variant-numeric:tabular-nums }
+#photoPanel {margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid #e3e6f2}
+#photoPanel .row + .row {margin:12px 0}
+#roll {display:flex;gap:6px;margin:10px 0}
+#roll button { flex:1; min-width:0; border-radius:8px; overflow:hidden; padding:0;aspect-ratio:1.42 }
+#roll button.selected { outline:2px solid var(--purple);outline-offset:1px }
+#photoActions {margin-bottom:10px}
+#roll img {width:100%;height:100%;object-fit:cover}
+#credit {overflow-wrap:anywhere}
+#photoPanel p+p {margin-top:10px}
+#legacy {padding-top:20px;color:#614205}

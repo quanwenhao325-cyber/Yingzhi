@@ -4,7 +4,7 @@ from functools import lru_cache
 import numpy as np
 import skia as sk
 from art import draw, size
-import speech, media
+import speech, media, film
 from core import stage
 from story import check
 import imageio_ffmpeg
@@ -53,7 +53,7 @@ def soundtrack(d, progress):
 def generate(d, output, progress=lambda *_: None):
     check(d)
     output = Path(output)
-    width = d.get("width", 1280)
+    width = d.get("width", 1920)
     if width not in (1280, 1920) or d.get("speed", 1) not in (0.85, 1, 1.15):
         raise ValueError("请检查画质和语速。")
     outw, outh = size(d, width)
@@ -68,6 +68,15 @@ def generate(d, output, progress=lambda *_: None):
             w.setframerate(SR)
             w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
         starts = [a for a, b, s in subs]
+
+        changes = [
+            film.marks(
+                [a - start / FPS for a in starts if start / FPS < a < end / FPS],
+                (end - start) / FPS,
+                len(s.get("photos") or [None]),
+            )
+            for s, start, end in zip(d["scenes"], cuts, cuts[1:])
+        ]
 
         def scene(t, frame):
             i = bisect.bisect_right(cuts, frame) - 1
@@ -87,6 +96,7 @@ def generate(d, output, progress=lambda *_: None):
                 n / FPS,
                 caption if a - 0.01 <= t <= b else "",
                 level=level,
+                breaks=changes[i],
                 media=media.frame(d["scenes"][i].get("asset"), p * n / FPS),
             )
             return np.ascontiguousarray(

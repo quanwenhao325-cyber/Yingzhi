@@ -1,6 +1,6 @@
 """Yingzhi studio. Parametric drawings, diagram templates and format-safe layouts."""
 
-import random, re
+import random, re, film
 from functools import lru_cache
 from math import pi, sin, cos
 import numpy as np
@@ -385,11 +385,19 @@ def background(c, style, d):
 
 
 def draw(
-    d, i, p, width=1280, duration=7, caption=None, cover=False, level=0, media=None
+    d,
+    i,
+    p,
+    width=1280,
+    duration=7,
+    caption=None,
+    cover=False,
+    level=0,
+    media=None,
+    breaks=None,
 ):
     k = d["kind"]
     s = d["scenes"][i]
-    n = len(d["scenes"])
     t = p * duration
     idx = s.get("shot", i)
     w, h = size(d, width)
@@ -399,6 +407,11 @@ def draw(
     long = fmt != "16:9"
     ww, hh = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (900, 900)}[fmt]
     c.scale(w / ww, h / hh)
+    if s.get("photos") or (media is not None and not s.get("fit")):
+        film.draw(
+            c, d, i, p, ww, hh, duration, caption, cover, media, breaks, host, level
+        )
+        return surf.makeImageSnapshot()
     style = d.get("style", "blue")
     if style == "auto":
         style = {
@@ -468,9 +481,6 @@ def draw(
         maxw=ww * 0.66,
     )
     txt(
-        c, f"{i + 1:02}  /  {n:02}", ww * 0.947, hh * 0.078, 22, INK, True, "right", 0.8
-    )
-    txt(
         c,
         s["title"],
         ww * 0.053,
@@ -508,5 +518,4 @@ def draw(
             "right",
             0.85,
         )
-    box(c, 0, hh - 4, (i + p) * ww / n, 4, 1, GOLD)
     return surf.makeImageSnapshot()

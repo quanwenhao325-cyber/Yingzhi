@@ -2,7 +2,7 @@ import asyncio, edge_tts, io, wave, subprocess, re, math, time
 import imageio_ffmpeg
 import numpy as np
 from functools import lru_cache
-import research
+import research, score, media
 
 SR = 44100
 ONLINE = {
@@ -142,7 +142,14 @@ def timings(lines, marks, length):
     return result + [length]
 
 
-def sentence(voice, text, speed):
+def sentence(voice, text, speed, recording=None):
+    if voice == "original":
+        if not re.fullmatch("[0-9a-f]{32}", recording or ""):
+            raise ValueError("该镜头没有本地原声，请切换旁白音色。")
+        path = media.folder / (recording + ".wav")
+        if not path.is_file() or path.with_suffix(".txt").read_text() != text:
+            raise ValueError("原声与旁白不匹配或已丢失。请切换音色重新配音。")
+        return decode(path.read_bytes(), speed), []
     if not re.search("[a-zA-Z0-9一-鿿]", text):
         raise ValueError("旁白需要包含可读文字。")
     if voice == "mute":
@@ -180,13 +187,27 @@ def build(d, progress, fps):
         text = s.get("en") if voice == "english" else s["text"]
         if not text:
             raise ValueError("请先补充每个镜头的英文译文。")
-        a, marks = sentence(voice, text, speed)
+        a, marks = sentence(voice, text, speed, s.get("recording"))
         if len(a) > SR * 110:
             raise ValueError("旁白过长，请拆分为多个镜头。")
         intro = 0.26 if i else 0.4
         length = len(a) / SR
         lines = subtitle_lines(s["text"], 16 if d.get("ratio") == "9:16" else 26)
         times = timings(lines, marks if voice != "english" else [], length)
+        if (
+            voice == "original"
+            and speed == 1
+            and s.get("phrases")
+            and d.get("ratio", "16:9") == "16:9"
+        ):
+            phrase = s["phrases"]
+            if (
+                "".join(x[1] for x in phrase) == text
+                and all(0 <= x[0] < length for x in phrase)
+                and all(x[0] < y[0] for x, y in zip(phrase, phrase[1:]))
+            ):
+                lines = [x[1] for x in phrase]
+                times = [x[0] for x in phrase] + [length]
         for j, line in enumerate(lines):
             subs.append(
                 (dur / SR + intro + times[j], dur / SR + intro + times[j + 1], line)
@@ -207,16 +228,6 @@ def build(d, progress, fps):
                 * np.exp(-6 * x)
                 * (1 - np.exp(-125 * x))
             )
-        if d.get("music", False):
-            x = np.arange(size) / SR
-            f = [130.81, 110, 87.31, 98][i % 4]
-            for k in [1, 1.5, 2, 3]:
-                sound += (
-                    0.008
-                    * np.sin(x * 2 * np.pi * f * k)
-                    * np.minimum(1, x * 1.7)
-                    * np.minimum(1, (seconds - x) * 1.6)
-                )
         audio.append(sound)
         dur += size
-    return np.concatenate(audio), cuts, subs
+    return score.mix(d, np.concatenate(audio), cuts, fps), cuts, subs
