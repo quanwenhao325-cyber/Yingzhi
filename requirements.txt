@@ -3,3 +3,7 @@ skia-python==144.1
 imageio-ffmpeg==0.8.2
 sherpa-onnx==2.0.4
 pypdf==7.4.2
+edge-tts==7.4.2
+httpx==0.29.0
+opencc-python-reimplemented==0.1.7
+beautifulsoup4==4.15.0

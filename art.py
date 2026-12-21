@@ -1,0 +1,512 @@
+"""Yingzhi studio. Parametric drawings, diagram templates and format-safe layouts."""
+
+import random, re
+from functools import lru_cache
+from math import pi, sin, cos
+import numpy as np
+import skia as sk
+from visual import (
+    circ,
+    txt,
+    pen,
+    glow,
+    line,
+    box,
+    path,
+    arrow,
+    color,
+    flight,
+    sky,
+    sound,
+    moon,
+    spectrum,
+    ground,
+    font,
+    stage,
+    AQUA,
+    INK,
+    GOLD,
+)
+from speech import subtitle_lines
+
+
+def size(d, width=None):
+    w = width or d.get("width", 1280)
+    return {
+        "16:9": (w, w * 9 // 16),
+        "9:16": (w * 9 // 16, w),
+        "1:1": (w * 9 // 16, w * 9 // 16),
+    }[d.get("ratio", "16:9")]
+
+
+@lru_cache(None)
+def cosmic_space():
+    surf = sk.Surface(1280, 720)
+    c = surf.getCanvas()
+    c.clear(color("070913"))
+    glow(c, 1025, 135, 516, "372974", 0.44)
+    glow(c, 162, 636, 493, "294c7d", 0.47)
+    rng = random.Random(83)
+    for j in range(1600):
+        x = rng.uniform(0, 1280)
+        y = rng.uniform(0, 720)
+        r = rng.random() ** 6 * 1.5 + 0.3
+        circ(c, x, y, r, "c5d6fe", rng.uniform(0.18, 0.89))
+        if r > 1.74:
+            glow(c, x, y, 9, "a9c8ff", 0.55)
+    return surf.makeImageSnapshot()
+
+
+@lru_cache(None)
+def disk():
+    # Curved luminous bands around an occluding shadow. Illustrative, not a ray tracer.
+    y, x = np.mgrid[-390:390, -762:762].astype(np.float32)
+    r = np.hypot(x, y)
+    theta = np.arctan2(y, x)
+    rng = np.random.default_rng(726)
+    a = rng.normal(0, 0.085, r.shape)
+    halo = np.exp(-np.abs(r - 151) / 54) * 0.32
+    rim = np.exp(-np.abs(r - 145) / 2.8) * 2.7 + np.exp(-np.abs(r - 148) / 11) * 0.85
+    u = np.hypot(x, y * 5.95)
+    z = np.hypot(x, y * 1.22)
+    flow = (
+        np.sin(u * 0.83 + 0.7 * np.sin(theta * 16)) * 0.14
+        + np.sin(u * 0.113 + theta * 9) * 0.07
+        + 0.77
+        + a
+    )
+    disk = (
+        np.exp(-abs(u - 257) / 168)
+        * flow
+        * np.clip((u - 170) / 48, 0, 1)
+        * np.clip((703 - u) / 220, 0, 1)
+    )
+    disk *= np.where(y > 0, 1.8, 0.76)
+    arc = np.exp(-np.abs(z - 207) / 27) * (
+        0.8 + 0.13 * np.sin(z * 0.67 + theta * 4) + a
+    )
+    arc *= np.clip((abs(y) - 32) / 100, 0, 1)
+    k = (
+        (halo + rim + arc) * np.clip((r - 138) / 6, 0, 1)
+        + disk * np.where((y > 0) | (r > 145), 1.0, 0.0)
+    ) * (1.13 - x * 0.00135)
+    k += np.exp(-np.abs(y) / 23) * np.exp(-abs(x) / 510) * 0.36
+    k = np.maximum(0, k)
+    rgb = np.stack([k * 1.6, k**1.24 * 0.83, k**1.63 * 0.42], -1)
+    im = np.clip(rgb * 255, 0, 255).astype(np.uint8)
+    return sk.Image.fromarray(
+        np.dstack((im, np.full(r.shape, 255, np.uint8))),
+        colorType=sk.ColorType.kRGBA_8888_ColorType,
+    )
+
+
+def hole(c, i, p, t, cover=False):
+    c.drawImage(cosmic_space(), 0, 0)
+    if i in [0, 2, 5]:
+        c.save()
+        c.translate(640, 363)
+        z = (1.05 if cover else 0.94) + 0.08 * p
+        c.scale(z, z)
+        c.rotate(-11 + (p - 0.5) * 4)
+        circ(c, 0, 0, 146, "02040b")
+        paint = sk.Paint(AntiAlias=True)
+        paint.setBlendMode(sk.BlendMode.kScreen)
+        c.drawImage(
+            disk(), -762, -390, sk.SamplingOptions(sk.FilterMode.kLinear), paint
+        )
+        for j in range(54):
+            a = t * (0.35 + (j % 9) * 0.04) + j * 2.387
+            r = 218 + ((j * 99) % 337)
+            if sin(a) < 0 and abs(r * cos(a)) < 154:
+                continue
+            line(
+                c,
+                r * cos(a),
+                r * 0.169 * sin(a),
+                r * cos(a + 0.034),
+                r * 0.169 * sin(a + 0.034),
+                "ffeed6",
+                0.6,
+                1.45,
+            )
+        c.restore()
+        if i == 2:
+            x = 894
+            y = 313
+            line(c, x, y, 984, 208, AQUA, 0.95)
+            circ(c, x, y, 6, AQUA)
+            txt(c, "边界之外", 1001, 207, 26, AQUA, True)
+    elif i == 1:
+        circ(c, 640, 357, 145, "020308")
+        for j in range(20):
+            circ(c, 640, 357, 145 + j * 0.86, GOLD, 0.3 / (j + 1), 3)
+        circ(c, 640, 357, 145, GOLD, 0.95, 2)
+        for j in range(10):
+            a = j * pi * 0.2
+            v = (t * 0.5 + j * 0.12) % 1
+            r = 317 - v * 250
+            if r > 146:
+                line(
+                    c,
+                    640 + cos(a) * r,
+                    357 + sin(a) * r,
+                    640 + cos(a) * (r + 35),
+                    357 + sin(a) * (r + 35),
+                    AQUA,
+                    0.86,
+                    3,
+                )
+                circ(c, 640 + cos(a) * r, 357 + sin(a) * r, 4, INK)
+        line(c, 740, 252, 936, 179, GOLD)
+        txt(c, "事件视界", 954, 186, 26, GOLD, True)
+        txt(
+            c,
+            "光无法逃出",
+            640,
+            366,
+            27,
+            INK,
+            True,
+            "center",
+            stage.arrive(t, 0.6, 1.4),
+        )
+    elif i == 3:
+        c.save()
+        c.translate(640, 352)
+        c.scale(1, 0.57)
+        c.rotate(-14)
+        for j in range(52):
+            r = 110 + j * 6
+            circ(c, 0, 0, r, GOLD, 0.09 + 0.09 * sin(j), 4)
+        for j in range(385):
+            r = 114 + (j * 1297) % 321
+            a = j * 2.39996 + t * 2.6 * (117 / r) ** 1.5
+            line(
+                c,
+                r * cos(a),
+                r * sin(a),
+                r * cos(a + 0.062),
+                r * sin(a + 0.062),
+                GOLD if j % 3 else INK,
+                0.86,
+                3,
+            )
+        c.restore()
+        glow(c, 640, 352, 178, "ff7931", 0.77)
+        circ(c, 640, 352, 81, "03050c")
+        circ(c, 640, 352, 83, GOLD, 1, 3)
+        txt(c, "气体绕转 · 逐渐升温", 955, 552, 26, GOLD, True, "center")
+    else:
+        glow(c, 640, 356, 207, "ff8d5e", 0.72)
+        circ(c, 640, 355, 109, "02040a")
+        for side in [-1, 1]:
+
+            def xy(u):
+                return 172 + u * 932, 355 + side * 179 * sin(pi * u) ** 1.24
+
+            path(c, [xy(j / 90) for j in range(91)], GOLD, 0.72, 3)
+            for j in range(6):
+                x, y = xy((t * 0.24 + j / 6) % 1)
+                glow(c, x, y, 21, GOLD, 0.79)
+                circ(c, x, y, 5, INK)
+        for x, tag in [(172, "发光气体"), (1104, "观察者")]:
+            circ(c, x, 355, 12, INK)
+            txt(c, tag, x, 417, 26, AQUA, True, "center")
+        txt(c, "光路示意", 640, 363, 24, INK, True, "center")
+
+
+def diagram(c, s, t, p, style):
+    labels = (
+        s.get("labels")
+        or [
+            x.strip()
+            for x in re.split("[，,。！？；：]", s["text"])
+            if len(x.strip()) >= 2
+        ][:3]
+    )
+    labels = [str(v)[:14] + ("…" if len(str(v)) > 14 else "") for v in labels[:3]]
+    if not labels:
+        labels = [s["title"]]
+    kind = s.get("diagram", "flow" if len(labels) > 1 else "focus")
+    theme = {
+        "chalk": ("c5f4c3", "ffda83"),
+        "flat": ("ffbd83", "73ebe1"),
+        "clean": ("c9d6f9", "f0f1fa"),
+        "cinema": ("ffc58b", "ff805a"),
+        "3d": ("a59bff", "76eafa"),
+    }.get(style, (AQUA, GOLD))
+    a, b = theme
+    if kind == "wave":
+        for j in range(7):
+            pts = [
+                (
+                    x,
+                    348
+                    + sin(x * 0.014 - 3 * t + j * 0.22)
+                    * 90
+                    * sin((x - 130) / 1020 * pi)
+                    + j * 6,
+                )
+                for x in range(130, 1151, 5)
+            ]
+            path(c, pts, b if j == 3 else a, 1 if j == 3 else 0.35, 3)
+        txt(c, labels[0], 640, 540, 32, a, True, "center")
+    elif kind == "orbit" or style == "3d":
+        c.save()
+        c.translate(640, 350)
+        c.rotate(-12)
+        for j in range(3):
+            c.drawOval(
+                sk.Rect.MakeLTRB(
+                    -350 - j * 42, -95 - j * 22, 350 + j * 42, 95 + j * 22
+                ),
+                pen(a, 0.45, 1.3),
+            )
+        c.restore()
+        glow(c, 640, 350, 187, b, 0.52)
+        circ(c, 640, 350, 78, b)
+        glow(c, 620, 325, 55, INK, 0.67)
+        for j, l in enumerate(labels):
+            ang = 0.34 * t + j * pi * 2 / len(labels)
+            r = 375
+            x = 640 + r * cos(ang)
+            y = 350 + 120 * sin(ang) - 65 * cos(ang)
+            circ(c, x, y, 22 + 5 * sin(ang), a)
+            glow(c, x - 7, y - 6, 13, INK, 0.85)
+            txt(c, l, x, y + 61, 23, INK, True, "center", 1, 294)
+    elif kind == "compare" or kind == "flow":
+        if kind == "compare":
+            labels = labels[:2]
+        span = 1050 / len(labels)
+        for j, l in enumerate(labels):
+            x = 640 + (j - (len(labels) - 1) / 2) * span
+            alpha = stage.arrive(t, 0.25 * j, 0.25 * j + 0.53)
+            if j and kind == "flow":
+                arrow(c, x - span * 0.61, 355, x - span * 0.39, 355, b, alpha, 4)
+            box(c, x - span * 0.37, 257, span * 0.74, 193, 22, a, 0.105 * alpha)
+            box(c, x - span * 0.37, 257, span * 0.74, 193, 22, a, alpha * 0.6, 1.8)
+            circ(c, x, 307, 22, b, alpha)
+            txt(c, str(j + 1), x, 315, 24, "16223c", True, "center", alpha)
+            txt(
+                c,
+                l,
+                x,
+                388 + 16 * (1 - alpha),
+                31,
+                INK,
+                True,
+                "center",
+                alpha,
+                span * 0.65,
+            )
+            box(
+                c,
+                x - span * 0.25,
+                421,
+                span * 0.5 * stage.arrive(t, 0.5 * j, 0.5 * j + 1),
+                4,
+                2,
+                b,
+                alpha,
+            )
+    else:
+        for j in range(7):
+            circ(
+                c,
+                640,
+                354,
+                96 + ((j * 31 + t * 32) % 216),
+                a,
+                0.23 * (1 - ((j * 31 + t * 32) % 216) / 216),
+                2,
+            )
+        txt(c, labels[0], 640, 378, 60, INK, True, "center", 1, 980)
+
+
+def host(c, t, level):
+    # Original geometric guide. Jaw opening follows the amplitude envelope.
+    c.save()
+    c.translate(112, 528)
+    circ(c, 0, 0, 77, "17253c")
+    circ(c, 0, 0, 76, AQUA, 0.8, 2)
+    box(c, -51, 32, 102, 30, 15, "8076f4")
+    box(c, -45, -52, 90, 94, 36, "ffcc9b")
+    path(
+        c,
+        [
+            (-47, -2),
+            (-70, -92, 45, -89, 50, -28),
+            (48, 1),
+            (29, -24),
+            (14, -36),
+            (-8, -12, -35, -17),
+        ],
+        "382746",
+    )
+    for x in [-19, 19]:
+        if t % 3.4 < 0.15:
+            line(c, x - 6, -4, x + 6, -4, "242238", 1, 3)
+        else:
+            circ(c, x, -5, 5, "242238")
+    h = 4 + min(20, level * 200)
+    box(c, -12, 15 - h / 2, 24, h, 7, "6f303b")
+    c.restore()
+
+
+def background(c, style, d):
+    if style == "clean":
+        c.clear(color("172034"))
+    elif style == "chalk":
+        c.clear(color("122f2b"))
+        for i in range(140):
+            y = (i * 313) % 720
+            line(
+                c,
+                (i * 113) % 1280,
+                y,
+                (i * 113) % 1280 + 170,
+                y - 16,
+                "a5decc",
+                0.035,
+                1,
+            )
+    elif style == "flat":
+        c.clear(color("2d2754"))
+        circ(c, 1040, 130, 364, "8070fb", 0.16)
+        circ(c, 120, 560, 380, "ffa676", 0.06)
+    elif style == "cinema":
+        c.clear(color("080e19"))
+        glow(c, 660, 348, 553, "77472f", 0.6)
+    elif style == "3d":
+        c.drawImage(cosmic_space(), 0, 0)
+        glow(c, 640, 364, 489, "302585", 0.52)
+    else:
+        ground(c, d.get("theme", "深海蓝"))
+
+
+def draw(
+    d, i, p, width=1280, duration=7, caption=None, cover=False, level=0, media=None
+):
+    k = d["kind"]
+    s = d["scenes"][i]
+    n = len(d["scenes"])
+    t = p * duration
+    idx = s.get("shot", i)
+    w, h = size(d, width)
+    surf = sk.Surface(w, h)
+    c = surf.getCanvas()
+    fmt = d.get("ratio", "16:9")
+    long = fmt != "16:9"
+    ww, hh = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (900, 900)}[fmt]
+    c.scale(w / ww, h / hh)
+    style = d.get("style", "blue")
+    if style == "auto":
+        style = {
+            "hole": "cinema",
+            "sound": "chalk",
+            "moon": "3d",
+            "rain": "flat",
+            "notes": "3d" if s.get("diagram") == "orbit" else "clean",
+        }.get(k, "blue")
+    c.clear(color("080c18"))
+    c.save()
+    if long and style == "3d":
+        c.translate(ww / 2, hh / 2)
+        c.scale(hh / 720, hh / 720)
+        c.translate(-640, -360)
+    else:
+        c.scale(ww / 1280, hh / 720)
+    background(c, style, d)
+    c.restore()
+    c.save()
+    mult = ww / 1280 if not long else ww / 1180
+    c.translate(ww / 2, hh * 0.5)
+    c.scale(mult, mult)
+    c.translate(-640, -360)
+    if media:
+        scale = min(1150 / media.width(), 486 / media.height())
+        aw = media.width() * scale
+        ah = media.height() * scale
+        c.drawImageRect(
+            media,
+            sk.Rect.MakeXYWH(640 - aw / 2, 360 - ah / 2, aw, ah),
+            sk.SamplingOptions(sk.FilterMode.kLinear),
+        )
+    elif k == "hole" and idx < 6:
+        hole(c, idx, p, t, cover)
+    elif k in ("flight", "moon", "rain", "sky", "sound") and idx < 5:
+        {"flight": flight, "moon": moon, "rain": spectrum, "sky": sky, "sound": sound}[
+            k
+        ](c, idx, p, t)
+    else:
+        diagram(c, s, t, p, style)
+    if d.get("host") and not cover:
+        c.save()
+        if long:
+            c.translate(90, 70)
+        host(c, t, level)
+        c.restore()
+    c.restore()
+    if cover:
+        for j in range(96):
+            y = hh * 0.52 + j * hh * 0.48 / 96
+            box(c, 0, y, ww, hh * 0.48 / 96 + 1, 0, "040613", 0.86 * (j / 96) ** 1.5)
+        txt(c, "映 知    /    YINGZHI", ww * 0.06, hh * 0.113, 22, AQUA, True)
+        txt(c, d["topic"], ww * 0.06, hh * 0.87, 64, INK, True, maxw=ww * 0.88)
+        return surf.makeImageSnapshot()
+    subt = subtitle_lines(s["text"], 16 if long else 26)
+    if caption is None:
+        caption = subt[min(int(p * len(subt)), len(subt) - 1)]
+    txt(
+        c,
+        "映 知    /    " + d.get("topic", "")[:22],
+        ww * 0.055,
+        hh * 0.078,
+        20,
+        GOLD,
+        True,
+        maxw=ww * 0.66,
+    )
+    txt(
+        c, f"{i + 1:02}  /  {n:02}", ww * 0.947, hh * 0.078, 22, INK, True, "right", 0.8
+    )
+    txt(
+        c,
+        s["title"],
+        ww * 0.053,
+        hh * (0.205 if long else 0.162) + 12 * (1 - stage.arrive(t, 0, 0.47)),
+        49 if long else 43,
+        INK,
+        True,
+        maxw=ww * 0.89,
+    )
+    if d.get("captions", True) and caption:
+        cy = hh * (0.807 if long else 0.91)
+        cw = min(ww * 0.96, font(33, False).measureText(caption) + 54)
+        box(c, ww / 2 - cw / 2, cy - 38, cw, 58, 14, "020714", 0.8)
+        txt(c, caption, ww / 2, cy + 3, 33, INK, False, "center", 1, ww * 0.9)
+        if d.get("bilingual") and s.get("en"):
+            parts = re.split("(?<=[.!?]) +", s["en"].strip())
+            en = parts[min(int(p * len(parts)), len(parts) - 1)]
+            txt(c, en, ww / 2, cy + 43, 23, "ddedff", False, "center", 1, ww * 0.94)
+    if d.get("mode") == "百科摘录" and d.get("sources"):
+        via = " · ".join(
+            d["sources"][j - 1].get("via", "")
+            for j in s.get("refs", [])
+            if 0 < j <= len(d["sources"])
+        )
+        if "维基" in via:
+            via = "Wikipedia · CC BY-SA 4.0"
+        txt(
+            c,
+            via,
+            ww * 0.945,
+            hh * 0.925 if long else hh * 0.844,
+            15,
+            INK,
+            False,
+            "right",
+            0.85,
+        )
+    box(c, 0, hh - 4, (i + p) * ww / n, 4, 1, GOLD)
+    return surf.makeImageSnapshot()

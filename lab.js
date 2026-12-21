@@ -21,20 +21,6 @@ const symbols = {
 function icon(el, name) {
     el.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="' + (['play', 'pause'].includes(name) ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="' + symbols[name] + '"/></svg>'
 }
-document.querySelectorAll('i').forEach(el => icon(el, el.dataset.icon))
-let d, at = 0,
-    cuts = [],
-    config, importing = false,
-    busy = false,
-    revision = 0,
-    previewTimer, toastTimer, lastNote = null,
-    planning = false
-
-function lockStory(flag) {
-    document.querySelectorAll('aside button,aside textarea,aside input,aside select,#editor button,#editor textarea,#editor input,#load').forEach(el => el.disabled = flag)
-}
-const movie = $('movie'),
-    options = ['theme', 'speed', 'width', 'voice', 'chime', 'captions']
 const pad = i => String(i).padStart(2, '0'),
     clock = s => pad(Math.floor(s / 60)) + ':' + pad(Math.floor(s % 60))
 
@@ -53,370 +39,1059 @@ async function api(url, body, raw = false) {
         body: raw ? body : JSON.stringify(body)
     } : {})
     if (!res.ok) throw Error((await res.json()).error || '请求失败')
-    return url === 'still' ? res.blob() : res.json()
+    return ['still', 'cover', 'listen'].includes(url) ? res.blob() : res.json()
 }
 
-function setMode(v) {
-    importing = v;
-    $('topicPane').hidden = v;
-    $('notePane').hidden = !v
-    $('quick').classList.toggle('on', !v);
-    $('import').classList.toggle('on', v)
-    $('mode').textContent = $('ai').checked ? '联网 AI' : '本地模式'
-    $('tip').textContent = $('ai').checked ? '将发送输入内容至你配置的 AI 服务。' : v ? '按原文顺序摘取关键句，生成知识卡片。' : '新选题可导入讲解资料，自动提取分镜。'
+
+Object.assign(symbols, {
+    down: symbols.download,
+    stars: symbols.spark,
+    gear: 'M9 2h6l1 3 4 1 2 5-3 2 1 4-4 4-4-1-4 1-4-4 1-4-3-2 2-5 4-1ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+    back: 'M20 12H4l7-7M4 12l7 7',
+    next: 'M4 12h16l-7-7m7 7-7 7',
+    mic: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4',
+    clip: 'M19 10 10 19a5 5 0 0 1-7-7l9-9a4 4 0 1 1 6 6l-8 8a2 2 0 0 1-3-3l8-8',
+    globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+    book: 'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
+    chat: 'M3 4h18v13H9l-6 4Z',
+    swap: 'M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6m-6 5a9 9 0 0 0 16 4l2-3m0 6v-6h-6',
+    head: 'M3 16v-4a9 9 0 0 1 18 0v4M3 14h5v7H3ZM16 14h5v7h-5Z'
+})
+document.querySelectorAll('i[data-i]').forEach(el => icon(el, el.dataset.i))
+const movie = $('movie'),
+    all = s => Array.from(document.querySelectorAll(s))
+const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'captions', 'bilingual', 'host', 'chime']
+const defaults = {
+    speaker: 'warm',
+    ratio: '16:9',
+    style: 'auto',
+    speed: 1,
+    width: 1280,
+    music: false,
+    captions: true,
+    bilingual: false,
+    host: false,
+    chime: false
+}
+let config, d, at = 0,
+    toastTimer, previewTimer, busy = false,
+    dragged, group = 0
+const store = (k, v) => {
+    try {
+        localStorage.setItem('yingzhi.' + k, JSON.stringify(v));
+        return true
+    } catch (e) {
+        notify('浏览器存储已满，请导出 JSON。');
+        return false
+    }
+}
+const get = (k, def) => {
+    try {
+        return JSON.parse(localStorage.getItem('yingzhi.' + k)) ?? def
+    } catch {
+        return def
+    }
+}
+const esc = x => String(x ?? '').replace(/[&<>"']/g, z => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+} [z]))
+const link = (url, title) => /^https?:\/\//i.test(url) ? '<a rel="noreferrer" target="_blank" href="' + esc(url) + '">' + esc(title) + ' ↗</a>' : esc(title)
+const action = fn => async e => {
+    try {
+        await fn(e)
+    } catch (err) {
+        notify(err.message || String(err))
+    }
+}
+const handle = (id, fn) => $(id).onclick = action(fn)
+const fill = (e, html) => e.innerHTML = html
+const voices = {
+    warm: '晓晓 · 温柔女声',
+    calm: '云扬 · 沉稳男声',
+    young: '云希 · 活力男声',
+    bright: '晓伊 · 明快女声',
+    duo: '晓晓 × 云希 · 双人',
+    local: '本地女声 · 离线',
+    mute: '无配音',
+    stella: '海星 · DeepSeek',
+    tide: '暗潮 · DeepSeek',
+    english: 'Jenny · 英语'
+}
+for (const k of ['speaker', 'defaultVoice'])
+    for (const [id, s] of Object.entries(voices))
+        if (k === 'speaker' || id !== 'english') $(k).add(new Option(s, id))
+
+function voiceNote(v) {
+    if (v === 'local' || v === 'mute') return '配音在本机处理。'
+    if (['stella', 'tide'].includes(v)) return '将旁白发送至 DeepSeek，按字符计费。'
+    return '旁白将发送至微软在线语音服务。'
 }
 
-function settings() {
-    for (const id of options) {
-        const el = $(id);
-        d[id] = el.type === 'checkbox' ? el.checked : id === 'theme' ? el.value : Number(el.value)
+function privacy() {
+    const engine = $('engine').value,
+        ds = engine === 'deepseek',
+        note = $('note').value.trim()
+    $('scope').hidden = !!note || engine === 'local'
+    const n = +$('seconds').value || 60,
+        flash = config?.status.model === 'deepseek-flash'
+    const maxin = ($('scope').value === 'deep' ? 21000 : 11000) + 1000
+    const approx = ((flash ? 2 : 9) * maxin * Math.ceil(n / 182) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
+    $('privacy').textContent = (ds ? (note ? '将发送导入资料。' : '') + 'DeepSeek 约 ¥' + approx.toFixed(2) + ' / 稿，实际按量计费。' : note || engine === 'local' ? '资料在本地摘录。' : '百科原文摘录，AI 讲解可切换 DeepSeek。') + voiceNote($('defaultVoice').value)
+}
+
+function status(state) {
+    config.status = state;
+    $('linkDot').style.background = state.connected ? '#20ba82' : '#bcc0d1'
+    $('model').value = state.model;
+    $('keyState').textContent = state.connected ? '已连接 · ' + state.model : '尚未连接，公开检索和内置样片可直接使用。'
+    const u = state.usage
+    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符'
+    privacy()
+}
+handle('settings', async () => {
+    movie.pause();
+    status(await api('status'));
+    $('config').showModal()
+})
+for (const id of ['forget', 'connect']) handle(id, async () => {
+    const clear = id === 'forget';
+    $(id).disabled = true
+    try {
+        status(await api('connect', {
+            key: $('key').value,
+            model: $('model').value,
+            clear
+        }));
+        $('engine').value = clear ? 'public' : 'deepseek';
+        privacy()
+    } catch (e) {
+        $('keyState').textContent = e.message
+    } finally {
+        $('key').value = '';
+        $(id).disabled = false
+    }
+})
+$('config').onclose = () => $('key').value = ''
+all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close())
+
+function requireDS() {
+    if (!config.status.connected) {
+        $('settings').click();
+        throw Error('请在模型设置中连接 DeepSeek。')
     }
 }
 
-function image(el, i, big = false) {
+function show(id) {
+    if (!d && ['read', 'desk'].includes(id)) return
+    if (busy && id !== 'desk' && id !== 'read') {
+        notify('正在处理当前任务，请稍候。');
+        return
+    }
+    movie.pause();
+    $('audio').pause()
+    all('.page').forEach(el => el.hidden = el.id !== id)
+    all('nav button').forEach(el => el.classList.toggle('active', el.dataset.page === (id === 'read' ? 'home' : id)))
+    if (id === 'read') {
+        drawReading();
+        $('chatPlace').append($('chat'))
+    }
+    if (id === 'desk') {
+        $('chatDesk').append($('chat'));
+        $('chatDesk').hidden = true;
+        editor()
+    }
+    if (id === 'library') library()
+    if (id === 'learn') learn()
+    window.scrollTo(0, 0)
+}
+all('[data-page],[data-go]').forEach(el => el.onclick = () => {
+    if (!busy) show(el.dataset.page || el.dataset.go)
+})
+handle('logo', () => show('home'));
+handle('edit', () => show('desk'));
+handle('readagain', () => show('read'))
+handle('prefs', () => $('prefPane').hidden = !$('prefPane').hidden)
+handle('attach', () => {
+    $('inputExtra').hidden = false;
+    $('note').focus()
+})
+handle('clearNote', () => {
+    $('inputExtra').hidden = true;
+    $('note').value = '';
+    $('fileInfo').textContent = '最多 12 MB';
+    privacy()
+})
+handle('pick', () => $('docs').click())
+$('docs').onchange = action(async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    e.target.value = ''
+    if (f.size > 12000000) throw Error('文件需小于 12 MB。')
+    $('note').value = /\.pdf$/i.test(f.name) ? (await api('pdf', f, true)).text : (await f.text()).slice(0, 30000)
+    $('fileInfo').textContent = f.name + ' · ' + $('note').value.length + ' 字';
+    privacy()
+})
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition
+if (!Rec) $('mic').hidden = true
+handle('mic', () => {
+    const rec = new Rec();
+    rec.lang = 'zh-CN';
+    rec.onresult = e => $('question').value = e.results[0][0].transcript.slice(0, 120)
+    rec.onerror = () => notify('浏览器不支持语音输入或没有录音权限。')
+    rec.onend = () => $('mic').style.color = '';
+    rec.start();
+    $('mic').style.color = 'red'
+})
+for (const id of ['note', 'scope', 'seconds', 'defaultVoice']) $(id).oninput = privacy
+$('engine').onchange = () => {
+    if ($('engine').value === 'local') {
+        $('defaultVoice').value = 'local';
+        $('inputExtra').hidden = false
+    }
+    privacy()
+}
+$('question').onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        $('explore').click()
+    }
+}
+
+function requestData() {
+    return {
+        topic: $('question').value.trim(),
+        note: $('note').value.trim(),
+        scope: $('scope').value,
+        engine: $('engine').value,
+        seconds: +$('seconds').value,
+        level: $('level').value,
+        duo: $('defaultVoice').value === 'duo'
+    }
+}
+
+function lock(on) {
+    busy = on
+    all('#home button,#home select,#home textarea,#home input,#desk input:not([type=range]),#desk select,#desk textarea,#desk button:not(#full,#mute,#play),#library button,#learn button,#send,#settings').forEach(el => el.disabled = on)
+    $('homeProgress').hidden = !on
+}
+
+function install(doc) {
+    clearTimeout(previewTimer)
+    d = {
+        ...defaults,
+        ...structuredClone(doc)
+    }
+    if (d.voice === false) d.speaker = 'mute';
+    else if (!doc.speaker && doc.kind === 'flight') d.speaker = 'local'
+    delete d.voice
+    at = 0;
+    d.sources ??= [];
+    d.history ??= []
+    d.scenes.forEach((s, i) => {
+        if (s.shot === undefined && d.kind !== 'notes') s.shot = i
+    })
+    $('messages').textContent = '';
+    $('followup').value = ''
+    for (const item of d.history) message(item.q, item.a)
+}
+async function start(instant) {
+    if (busy) return
+    const req = requestData()
+    if (req.engine === 'local' && !req.note) throw Error('离线模式请添加文字资料。');
+    if (!req.topic && !req.note) {
+        $('question').focus();
+        throw Error('先输入感兴趣的知识点。')
+    }
+    if (req.engine === 'deepseek' || (instant && ['stella', 'tide'].includes($('defaultVoice').value))) requireDS()
+    if (req.seconds < 15 || req.seconds > 1800) throw Error('在偏好中选择 15 到 1800 秒。')
+    lock(true);
+    $('homeProgress').lastChild.textContent = req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
+    try {
+        const data = await api('plan', req)
+        data.speaker = $('defaultVoice').value;
+        data.ratio = $('defaultRatio').value
+        install(data);
+        show(instant ? 'desk' : 'read')
+    } finally {
+        lock(false)
+    }
+    if (instant) await render()
+}
+handle('explore', () => start(false));
+handle('auto', () => start(true))
+
+function release(el) {
+    if (el.src?.startsWith('blob:')) URL.revokeObjectURL(el.src)
+}
+async function still(el, project, index = 0, large = false, cover = false) {
     const token = Symbol();
     el.token = token
-    if (!d.scenes[i].title.trim() || !d.scenes[i].text.trim()) return
-    api('still', {
-        index: i,
-        project: d,
-        large: big
-    }).then(blob => {
+    if (!project.scenes[index]?.text?.trim() || !project.scenes[index]?.title?.trim()) return
+    try {
+        const pic = await api(cover ? 'cover' : 'still', {
+            project: {
+                ...project,
+                sources: [],
+                history: []
+            },
+            index,
+            large
+        })
         if (token !== el.token || !el.isConnected) return
-        if (el.src) URL.revokeObjectURL(el.src);
-        el.src = URL.createObjectURL(blob)
-    }).catch(e => notify(e.message))
+        release(el);
+        el.src = URL.createObjectURL(pic)
+    } catch (e) {
+        if (large) notify(e.message)
+    }
 }
 
-function numbers() {
-    $('title').textContent = d.topic
-    $('count').textContent = d.scenes.length + ' 镜'
-    $('add').hidden = d.kind !== 'notes' || d.scenes.length === 8
-    $('remove').hidden = d.kind !== 'notes' || d.scenes.length === 1
+function card(doc, tag, caption) {
+    const el = document.createElement('button');
+    el.className = 'card'
+    fill(el, '<div class="visual"><img alt=""><span class="corner">' + esc(tag) + '</span><span class="playt">' + (doc.movie ? '▶　' + clock(Math.round(doc.cuts.at(-1))) : doc.scenes.length + ' 镜') + '</span></div><div class="desc"><strong>' + esc(doc.topic) + '</strong><small>' + esc(caption) + '</small></div>')
+    el.onclick = () => {
+        if (busy) return;
+        install(doc);
+        show('desk')
+    }
+    return el
 }
 
-function frames() {
-    numbers()
-    const list = $('frames')
-    list.querySelectorAll('img').forEach(el => URL.revokeObjectURL(el.src))
-    list.replaceChildren()
-    d.scenes.forEach((s, i) => {
-        const b = document.createElement('button');
-        b.className = 'frame'
-        b.innerHTML = '<img alt=""><span></span>';
-        list.appendChild(b)
-        b.lastChild.textContent = pad(i + 1) + '  ' + s.title
-        b.onclick = () => {
-            movie.pause();
-            select(i);
-            if (cuts.length) {
-                movie.currentTime = cuts[i] + .65;
-                movie.hidden = false
-            }
-        }
-        image(b.firstChild, i)
+function gallery() {
+    const names = group ? ['rain', 'sky', 'sound'] : ['hole', 'flight', 'moon']
+    const label = {
+        hole: '天文学',
+        flight: '物理学',
+        moon: '地月系统',
+        rain: '光学',
+        sky: '大气科学',
+        sound: '声学'
+    }
+    const sub = {
+        hole: '双人对谈 · 新版配音',
+        flight: '本地女声 · 初版对照',
+        moon: '月相演示 · 可编辑',
+        rain: '水滴光路 · 可编辑',
+        sky: '光的散射 · 可编辑',
+        sound: '振动与传播 · 可编辑'
+    }
+    $('examples').replaceChildren()
+    for (const k of names) {
+        const doc = config.lessons[k],
+            b = card(doc, label[k], sub[k])
+        $('examples').append(b)
+        b.querySelector('img').src = '/thumb/' + k + '.jpg'
+    }
+}
+handle('swap', () => {
+    group = 1 - group;
+    gallery()
+})
+
+function drawReading() {
+    fill($('answer'), '<small>' + esc(d.mode || '内置讲解') + ' · ' + d.scenes.length + ' 个分镜</small><h2>' + esc(d.topic) + '</h2>' + (d.summary ? '<p class="abstract">' + esc(d.summary) + '</p>' : '') + '<p class="mini">' + esc(d.caveat || '请在发布前核对事实和授权。') + '</p>' + d.scenes.map((s, j) => '<div class="readshot"><b>' + pad(j + 1) + '　' + esc(s.title) + '</b><p>' + esc(s.text) + '</p>' + refLinks(s) + '</div>').join(''))
+    const used = new Set(d.scenes.flatMap(s => s.refs || []))
+    fill($('citations'), d.sources.map((v, i) => '<div class="src"><small>' + (used.has(i + 1) ? '讲稿引用' : '候选资料') + ' · ' + esc(v.via || '原文') + '</small><br>' + link(v.url, '[' + (i + 1) + '] ' + v.title) + '<details><summary>查看摘录</summary><p>' + esc(v.text) + '</p></details></div>').join('') || '<p class="mini">内置手写分镜，无联网引用。</p>')
+}
+
+function refLinks(s) {
+    return (s.refs || []).map(n => d.sources[n - 1] ? link(d.sources[n - 1].url, '[' + n + ']') : '').join(' ')
+}
+
+function message(q, a) {
+    let el = document.createElement('div');
+    el.className = 'bubble';
+    fill(el, '<b>' + esc(q) + '</b><p>' + esc(a) + '</p>');
+    $('messages').append(el);
+    $('messages').scrollTop = $('messages').scrollHeight
+}
+handle('ask', () => {
+    movie.pause();
+    $('chatDesk').hidden = false;
+    $('followup').placeholder = '关于「' + d.scenes[at].title + '」…';
+    $('followup').focus()
+})
+async function assist(task, question = '') {
+    requireDS()
+    return api('assist', {
+        task,
+        question,
+        project: d,
+        index: at,
+        history: d.history
     })
-    select(at)
+}
+handle('send', async () => {
+    let q = $('followup').value.trim();
+    if (!q) return;
+    const current = d
+    $('send').disabled = true
+    try {
+        const a = await assist('ask', q)
+        if (current !== d) return
+        const text = a.answer + (a.refs || []).map(n => ' [' + n + ']').join('')
+        message(q, text);
+        d.history.push({
+            q,
+            a: text
+        });
+        $('followup').value = ''
+    } finally {
+        $('send').disabled = false
+    }
+})
+
+
+function chooseTab(name) {
+    all('[data-tab]').forEach(b => {
+        b.classList.toggle('on', b.dataset.tab === name);
+        $(b.dataset.tab).hidden = b.dataset.tab !== name
+    })
+}
+all('[data-tab]').forEach(b => b.onclick = () => chooseTab(b.dataset.tab))
+
+function syncOptions() {
+    $('roleLabel').hidden = d.speaker !== 'duo'
+    $('translation').hidden = $('translate').hidden = !d.bilingual && d.speaker !== 'english'
+    $('voiceTip').textContent = voiceNote(d.speaker)
+    $('format').textContent = d.ratio + ' · ' + (d.width === 1280 ? '720p' : '1080p')
+    $('player').querySelector('.stage').classList.toggle('portrait', d.ratio !== '16:9')
+    const text = d.scenes.map(s => s.text).join('')
+    const secs = Math.round(text.length / 4.4 / d.speed + d.scenes.reduce((sum, s) => sum + (s.hold || 0) + .6, 0))
+    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : ''
+    $('estimate').textContent = (d.movie ? '已合成 ' + clock(Math.round(d.cuts.at(-1))) : '约 ' + clock(secs)) + ' · ' + text.length + ' 字' + tts
 }
 
-function select(i) {
-    at = i
-    Array.from($('frames').children).forEach((b, j) => b.classList.toggle('on', i === j))
-    $('sceneTitle').value = d.scenes[i].title;
-    $('number').textContent = pad(i + 1)
-    $('script').value = d.scenes[i].text
-    const strip = $('frames'),
-        b = strip.children[i]
-    if (b.offsetLeft - strip.offsetLeft < strip.scrollLeft || b.offsetLeft - strip.offsetLeft + b.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b.offsetLeft - strip.offsetLeft - 4
-    if (!cuts.length || movie.hidden) image($('still'), i, true)
+function editor() {
+    $('name').value = d.topic
+    for (const id of opts) {
+        let el = $(id);
+        if (el.type === 'checkbox') el.checked = d[id];
+        else el.value = d[id]
+    }
+    $('keyword').value = d.sources[0]?.english || d.topic
+    $('clipList').replaceChildren();
+    $('audio').hidden = true
+    syncOptions();
+    output();
+    frames()
 }
 
-function output(id, times) {
-    cuts = times;
+function output() {
     movie.pause();
     movie.hidden = true
-    const ok = !!id
-    $('badge').hidden = ok
-    if (ok) {
-        movie.src = '/media/' + id + '.mp4';
-        $('seek').max = times.at(-1);
-        $('total').textContent = clock(times.at(-1))
+    $('badge').hidden = !!d.movie
+    if (d.movie) {
+        movie.src = '/media/' + d.movie + '.mp4'
+        $('total').textContent = clock(Math.round(d.cuts.at(-1)));
+        $('seek').max = d.cuts.at(-1)
     } else {
         movie.removeAttribute('src');
         movie.load();
         $('total').textContent = '--:--'
     }
     $('seek').value = 0;
-    $('seek').style.setProperty('--p', '0%');
     $('now').textContent = '00:00'
-    for (const ext of ['mp4', 'srt']) {
-        const a = $(ext);
-        a.setAttribute('aria-disabled', String(!ok))
-        if (ok) {
-            a.href = '/media/' + id + '.' + ext;
-            a.download = d.topic + '.' + ext
-        } else a.removeAttribute('href')
+    for (const n of ['seek', 'mute', 'play']) $(n).disabled = !d.movie
+}
+
+function invalidate(allScenes = false) {
+    if (d.movie) {
+        delete d.movie;
+        delete d.cuts;
+        output()
     }
-    for (const n of ['seek', 'mute', 'play']) $(n).disabled = !ok
-    $('instruction').textContent = ok ? '选择画面以编辑旁白' : '生成视频后可播放完整动画'
-}
-
-function dirty(all = false) {
-    revision++
-    if (cuts.length) output(null, [])
+    $('audio').pause();
+    $('audio').hidden = true
+    syncOptions()
     clearTimeout(previewTimer)
-    const index = at,
-        b = $('frames').children[at]
-    b.lastChild.textContent = pad(at + 1) + '  ' + d.scenes[at].title
+    const index = at
     previewTimer = setTimeout(() => {
-        if (all) frames();
+        if (allScenes) frames()
         else {
-            image(b.firstChild, index);
-            if (index === at) image($('still'), at, true)
+            updateThumb(index);
+            if (index === at) still($('still'), d, at, true)
         }
-    }, 250)
+    }, 320)
 }
 
-function mark() {
-    Array.from($('pills').children).forEach((b, i) => b.classList.toggle('on', Object.values(config.topics)[i] === $('topic').value))
+function updateThumb(i) {
+    const b = $('frames').children[i];
+    if (!b) return
+    b.lastChild.textContent = pad(i + 1) + '  ' + d.scenes[i].title
+    still(b.firstChild, d, i)
 }
 
-function install(doc, sample = false) {
-    clearTimeout(previewTimer);
-    revision++;
-    at = 0;
-    d = doc;
-    settings()
-    $('topic').value = d.topic;
-    mark();
-    output(sample ? 'flight' : null, sample ? config.cuts : []);
+function move(from, to) {
+    if (busy || from === to || to < 0 || to >= d.scenes.length) return
+    d.scenes.splice(to, 0, d.scenes.splice(from, 1)[0]);
+    at = to
+    invalidate();
     frames()
 }
 
-function validate() {
-    for (const s of d.scenes)
-        if (!s.title.trim() || !s.text.trim()) throw Error('请补全每个分镜的标题和旁白。')
+function frames() {
+    $('count').textContent = d.scenes.length + ' 镜'
+    const frameList = $('frames')
+    frameList.querySelectorAll('img').forEach(release);
+    frameList.replaceChildren()
+    const lazy = new IntersectionObserver(items => {
+        for (const item of items)
+            if (item.isIntersecting) {
+                let b = item.target;
+                lazy.unobserve(b)
+                if (b.isConnected) updateThumb(+b.dataset.index)
+            }
+    }, {
+        root: frameList,
+        rootMargin: '160px'
+    })
+    d.scenes.forEach((s, i) => {
+        const b = document.createElement('button');
+        b.className = 'frame';
+        b.draggable = true;
+        b.dataset.index = i
+        fill(b, '<img draggable="false" alt=""><span>' + pad(i + 1) + '  ' + esc(s.title) + '</span>')
+        frameList.append(b);
+        lazy.observe(b)
+        b.onclick = () => {
+            movie.pause();
+            select(i);
+            if (d.movie) {
+                movie.currentTime = d.cuts[i] + .5;
+                movie.hidden = false
+            }
+        }
+        b.ondragstart = e => {
+            dragged = i;
+            e.dataTransfer.setData('text/plain', String(i))
+        }
+        b.ondragover = e => e.preventDefault();
+        b.ondrop = e => {
+            e.preventDefault();
+            if (Number.isInteger(dragged)) move(dragged, i);
+            dragged = null
+        };
+        b.ondragend = () => dragged = null
+    })
+    select(at)
 }
-async function plan() {
-    if (busy || planning) return false
-    planning = true;
-    lockStory(true);
-    $('plan').lastChild.textContent = '生成分镜中…'
-    try {
-        const note = importing ? $('note').value : ''
-        if (importing && !note.trim()) throw Error('请先选择文件或粘贴资料。')
-        const doc = await api('plan', {
-            topic: importing ? '' : $('topic').value,
-            note,
-            ai: $('ai').checked
-        })
-        lastNote = importing ? note : null;
-        install(doc);
-        notify('分镜已更新，检查旁白后即可生成视频。');
-        return true
-    } catch (e) {
-        notify(e.message);
-        return false
-    } finally {
-        planning = false;
-        lockStory(false);
-        $('plan').lastChild.textContent = '生成分镜'
+
+function select(i) {
+    at = i
+    const s = d.scenes[i]
+    $('number').textContent = pad(i + 1)
+    $('sceneTitle').value = s.title;
+    $('script').value = s.text;
+    $('translation').value = s.en || ''
+    $('graphLabel').hidden = $('labelsLabel').hidden = d.kind !== 'notes' && s.shot !== 99
+    $('diagram').value = s.diagram || 'flow';
+    $('labels').value = (s.labels || []).join('，');
+    $('hold').value = s.hold || 0
+    $('role').value = s.role || (i % 2 ? 'answer' : 'ask')
+    $('sceneSource').innerHTML = s.refs?.length ? '出处 ' + refLinks(s) : '自定义分镜'
+    $('credit').innerHTML = s.credit ? link(s.credit.url, s.credit.title) + ' · ' + esc(s.credit.license) : s.asset ? '正在使用本地素材' : ''
+    $('audio').pause();
+    $('audio').hidden = true
+    const box = $('frames')
+    Array.from(box.children).forEach((el, j) => el.classList.toggle('on', j === i))
+    const b = box.children[i]
+    if (b) {
+        let dx = b.getBoundingClientRect().x - box.getBoundingClientRect().x
+        if (dx < 0 || dx + b.offsetWidth > box.clientWidth) box.scrollLeft += dx - 4
+    }
+    if (movie.hidden) still($('still'), d, i, true)
+}
+for (const id of opts) $(id).onchange = () => {
+    const el = $(id)
+    d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed'].includes(id) ? Number(el.value) : el.value
+    if (id === 'bilingual' && d.bilingual) {
+        d.captions = true;
+        $('captions').checked = true
+    }
+    invalidate(true)
+}
+for (const [id, field] of Object.entries({
+        sceneTitle: 'title',
+        script: 'text',
+        translation: 'en',
+        diagram: 'diagram',
+        labels: 'labels',
+        hold: 'hold',
+        role: 'role'
+    })) {
+    $(id).oninput = e => {
+        let val = e.target.value
+        if (id === 'script' && d.scenes[at].refs?.length) {
+            d.scenes[at].edited = true;
+            d.caveat = '旁白已经手动修改，请重新核实出处。'
+        }
+        d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
+        invalidate()
     }
 }
-$('render').onclick = async () => {
-    if (busy || planning) return
+$('name').oninput = e => {
+    d.topic = e.target.value;
+    invalidate(true)
+}
+handle('prev', () => move(at, at - 1));
+handle('next', () => move(at, at + 1))
+handle('remove', () => {
+    if (d.scenes.length === 1) throw Error('至少保留一镜。');
+    if (!confirm('删除当前分镜？')) return;
+    d.scenes.splice(at, 1);
+    at = Math.min(at, d.scenes.length - 1);
+    invalidate();
+    frames()
+})
+handle('add', () => {
+    if (d.scenes.length >= 180) throw Error('每部作品最多 180 镜。')
+    d.scenes.splice(++at, 0, {
+        title: '新知识点',
+        text: '请填入要讲解的内容。',
+        shot: 99
+    })
+    invalidate();
+    frames();
+    $('script').select()
+})
+handle('listen', async () => {
+    const s = d.scenes[at]
+    const speaker = d.speaker === 'duo' ? ($('role').value === 'ask' ? 'warm' : 'young') : d.speaker
+    if (speaker === 'mute') throw Error('请先选择音色。')
+    if (['stella', 'tide'].includes(speaker)) requireDS()
+    let text = speaker === 'english' ? s.en : s.text
+    if (!text?.trim()) throw Error('请先补充旁白。')
+    const b = $('listen'),
+        a = $('audio');
+    b.disabled = true
+    movie.pause();
+    b.lastChild.textContent = '正在合成…'
     try {
-        validate()
-        if (importing ? lastNote !== $('note').value : $('topic').value.trim() !== d.topic) {
-            if (!await plan()) return
-        }
-        const rev = revision
-        busy = true;
-        movie.pause();
-        $('progress').hidden = false
-        lockStory(true)
-        $('render').lastChild.textContent = '生成中…'
-        const {
-            id
-        } = await api('render', {
+        let result = await api('listen', {
+            speaker,
+            text,
+            speed: d.speed
+        })
+        if (d.scenes[at] !== s) return
+        release(a);
+        a.src = URL.createObjectURL(result);
+        a.hidden = false;
+        await a.play()
+    } finally {
+        b.lastChild.textContent = '试听当前镜头';
+        b.disabled = false
+    }
+})
+handle('translate', async () => {
+    const cur = d;
+    $('translate').disabled = true
+    try {
+        const a = await assist('translate');
+        if (d !== cur) return
+        d.scenes.forEach((s, i) => s.en = a.translations[i]);
+        invalidate(true);
+        notify('翻译已完成，请核对英文。')
+    } finally {
+        $('translate').disabled = false
+    }
+})
+
+function validate() {
+    if (!d.topic.trim() || d.scenes.some(s => !s.title.trim() || !s.text.trim())) throw Error('请补全作品名称、分镜标题和旁白。')
+}
+async function render() {
+    if (busy) return
+    validate()
+    if (['stella', 'tide'].includes(d.speaker)) requireDS()
+    if ((d.bilingual || d.speaker === 'english') && d.scenes.some(s => !s.en?.trim())) throw Error('请先补全英文字幕或点击翻译。')
+    lock(true);
+    $('audio').pause();
+    movie.pause()
+    $('progress').hidden = false;
+    $('progress').firstChild.value = 0;
+    $('progress').lastChild.textContent = '准备开始'
+    $('render').lastChild.textContent = '正在合成…'
+    try {
+        const j = await api('render', {
             project: d
         })
         while (true) {
-            let r = await api('job/' + id)
+            const r = await api('job/' + j.id)
             if (r.error) throw Error(r.error)
-            $('progress').firstChild.value = r.progress
+            $('progress').firstChild.value = r.progress;
             $('progress').lastChild.textContent = r.message + ' · ' + r.progress + '%'
             if (r.progress === 100) {
-                if (revision === rev) {
-                    output(id, r.cuts);
-                    select(0);
-                    notify('视频已生成，可以播放或下载。')
-                }
+                d.movie = j.id;
+                d.cuts = r.cuts;
+                at = 0;
+                save(false);
+                editor();
+                notify('成片已保存到作品库，可以播放或导出。');
                 break
             }
             await new Promise(ok => setTimeout(ok, 650))
         }
-    } catch (e) {
-        notify(e.message)
     } finally {
-        busy = false;
+        lock(false);
         $('progress').hidden = true;
         $('render').lastChild.textContent = '生成视频'
-        lockStory(false)
     }
 }
-$('quick').onclick = () => setMode(false);
-$('import').onclick = () => setMode(true);
-$('ai').onchange = () => setMode(importing)
-$('plan').onclick = plan;
-$('topic').oninput = mark
-$('topic').onkeydown = e => {
-    if (!e.isComposing && e.key === 'Enter') {
-        e.preventDefault();
-        plan()
-    }
-}
-$('sceneTitle').oninput = e => {
-    d.scenes[at].title = e.target.value;
-    dirty()
-}
-$('script').oninput = e => {
-    d.scenes[at].text = e.target.value;
-    dirty()
-}
-$('add').onclick = () => {
-    if (d.scenes.length < 8) {
-        d.scenes.splice(++at, 0, {
-            title: '新知识点',
-            text: '请在这里输入旁白。'
-        });
-        output(null, []);
-        frames();
-        $('script').select()
-    }
-}
-$('remove').onclick = () => {
-    if (d.scenes.length > 1) {
-        d.scenes.splice(at, 1);
-        at = Math.max(0, at - 1);
-        output(null, []);
-        frames()
-    }
-}
-for (const id of options) $(id).onchange = () => {
-    settings();
-    dirty(true)
-}
-$('play').onclick = () => {
+handle('render', render)
+handle('play', async () => {
+    if (!d.movie) return;
     if (movie.paused) {
         movie.hidden = false;
-        movie.play().catch(() => notify('浏览器无法播放，请尝试下载 MP4。'))
+        $('audio').pause();
+        await movie.play()
     } else movie.pause()
-}
+})
 $('still').parentElement.onclick = () => {
-    if (cuts.length) $('play').click();
-    else notify('当前为分镜预览，点击「生成视频」后可播放。')
+    if (d.movie) $('play').click();
+    else notify('当前为分镜静帧，合成视频后可播放。')
 }
-movie.onplay = () => {
-    icon($('play').firstChild, 'pause');
-    $('play').setAttribute('aria-label', '暂停视频')
-}
-movie.onpause = () => {
-    icon($('play').firstChild, 'play');
-    $('play').setAttribute('aria-label', '播放视频')
+for (const [event, sym, title] of [
+        ['play', 'pause', '暂停'],
+        ['pause', 'play', '播放']
+    ]) movie.addEventListener(event, () => {
+    icon($('play').firstChild, sym);
+    $('play').setAttribute('aria-label', title)
+})
+movie.ontimeupdate = () => {
+    if (!d?.movie || movie.hidden) return
+    const t = movie.currentTime;
+    $('seek').value = t;
+    $('now').textContent = clock(t)
+    const i = Math.max(0, Math.min(d.scenes.length - 1, d.cuts.filter(x => x <= t).length - 1))
+    if (i !== at) select(i)
 }
 $('seek').oninput = e => {
     movie.hidden = false;
     movie.currentTime = +e.target.value
 }
-movie.ontimeupdate = () => {
-    if (!cuts.length || movie.hidden) return
-    let t = movie.currentTime
-    $('seek').value = t;
-    $('seek').style.setProperty('--p', 100 * t / cuts.at(-1) + '%');
-    $('now').textContent = clock(t)
-    let i = Math.max(0, Math.min(d.scenes.length - 1, cuts.filter(x => x <= t).length - 1))
-    if (i !== at) select(i)
-}
-$('mute').onclick = () => {
+handle('mute', () => {
     movie.muted = !movie.muted;
     icon($('mute').firstChild, movie.muted ? 'silent' : 'volume')
+})
+handle('full', () => document.fullscreenElement ? document.exitFullscreen() : $('player').requestFullscreen())
+handle('own', () => $('assetFile').click())
+
+function applyAsset(scene, id, credit) {
+    if (!d.scenes.includes(scene)) return
+    scene.asset = id;
+    scene.credit = credit;
+    invalidate(true);
+    select(at)
 }
-$('full').onclick = () => {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else $('player').requestFullscreen()
-}
-$('help').onclick = () => $('info').showModal();
-$('close').onclick = () => $('info').close()
-$('upload').onclick = () => $('file').click()
-$('file').onchange = async e => {
+$('assetFile').onchange = action(async e => {
     const f = e.target.files[0];
-    if (!f) return
+    if (!f) return;
+    e.target.value = ''
+    if (f.size > 50000000) throw Error('请选择小于 50 MB 的素材。')
+    const s = d.scenes[at];
+    notify('正在导入素材…')
+    applyAsset(s, (await api('asset', f, true)).id);
+    notify('素材已应用')
+})
+handle('resetAsset', () => applyAsset(d.scenes[at], undefined))
+handle('findClip', async () => {
+    const box = $('clipList');
+    box.textContent = '正在检索…'
     try {
-        if (f.size > 12000000) throw Error('请选择不超过 12 MB 的文件。')
-        const s = /\.pdf$/i.test(f.name) ? (await api('pdf', f, true)).text : await f.text()
-        $('note').value = s.slice(0, 30000);
-        $('fileInfo').textContent = f.name + ' · 已读取 ' + $('note').value.length + ' 字'
-    } catch (err) {
-        notify(err.message)
-    } finally {
-        e.target.value = ''
-    }
-}
-$('save').onclick = () => {
-    try {
-        validate();
-        let a = document.createElement('a');
-        a.download = d.topic + '.json';
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], {
-            type: 'application/json'
-        }));
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 3000)
-    } catch (e) {
-        notify(e.message)
-    }
-}
-$('load').onclick = () => $('jsonFile').click()
-$('jsonFile').onchange = async e => {
-    let f = e.target.files[0];
-    if (!f) return
-    try {
-        const p = JSON.parse(await f.text())
-        if (typeof p.topic !== 'string' || !Array.isArray(p.scenes) || p.scenes.length > 8 || !p.scenes.length || !(Object.hasOwn(config.topics, p.kind) || p.kind === 'notes') || (p.kind !== 'notes' && p.scenes.length !== 5)) throw Error()
-        for (const s of p.scenes)
-            if (!s.title.trim() || s.title.length > 24 || !s.text.trim() || s.text.length > 100) throw Error()
-        for (const id of options) {
-            let el = $(id);
-            if (el.type === 'checkbox') el.checked = !!p[id];
-            else if ([...el.options].some(o => o.value == p[id])) el.value = p[id]
+        const list = await api('commons', {
+            query: $('keyword').value
+        })
+        box.textContent = list.clips.length ? '' : '未找到合适片段，请更换关键词。'
+        for (const x of list.clips) {
+            const row = document.createElement('div');
+            row.className = 'src'
+            fill(row, link(x.url, x.title) + '<br>' + esc(x.license) + ' <button class="soft">使用</button>')
+            row.querySelector('button').onclick = action(async e => {
+                const s = d.scenes[at],
+                    b = e.currentTarget;
+                b.disabled = true;
+                b.textContent = '导入中'
+                try {
+                    applyAsset(s, (await api('useClip', {
+                        src: x.src
+                    })).id, x);
+                    notify('已应用视频素材')
+                } finally {
+                    b.textContent = '使用';
+                    b.disabled = false
+                }
+            })
+            box.appendChild(row)
         }
-        lastNote = null;
-        setMode(false);
-        install(p);
-        notify('已恢复项目，可继续编辑。')
-    } catch {
-        notify('无法打开，请选择由映知保存的项目文件。')
+    } catch (e) {
+        box.textContent = e.message
+    }
+})
+handle('paint', async () => {
+    if (!config.images) throw Error('未配置图像服务。请参考使用说明，或直接导入已有插画。')
+    const s = d.scenes[at]
+    if (!confirm('将本镜的标题和旁白发给已配置的图像服务，按服务商规则计费。继续？')) return
+    $('paint').disabled = true
+    try {
+        applyAsset(s, (await api('illustrate', {
+            prompt: s.title + ' ' + s.text
+        })).id)
     } finally {
-        e.target.value = ''
+        $('paint').disabled = false
+    }
+})
+
+
+function save(loud = true) {
+    validate()
+    d.id = d.id || crypto.randomUUID()
+    const saved = get('shelf', []).filter(x => x.id !== d.id)
+    if (store('shelf', [{
+            ...d,
+            saved: new Date().toLocaleDateString()
+        }, ...saved]) && loud) notify('已保存到当前浏览器的作品库。')
+}
+handle('save', () => save())
+
+function library() {
+    const shelf = $('shelf'),
+        saved = get('shelf', [])
+    shelf.replaceChildren()
+    if (!saved.length) {
+        shelf.innerHTML = '<div class="paper">还没有作品。点击工作室里的「保存」，或生成第一支视频。</div>';
+        return
+    }
+    shelf.className = 'cards'
+    for (let item of saved) {
+        const wrap = document.createElement('div'),
+            b = card(item, item.movie ? '成片' : '草稿', item.saved + ' · ' + item.ratio)
+        b.style.width = '100%';
+        wrap.append(b);
+        shelf.append(wrap);
+        still(b.querySelector('img'), item)
+        const remove = document.createElement('button');
+        remove.textContent = '移出作品库';
+        remove.className = 'muted';
+        wrap.append(remove)
+        remove.onclick = () => {
+            if (confirm('从当前浏览器移除这个项目？本机视频文件仍然保留。')) {
+                store('shelf', saved.filter(x => x.id !== item.id));
+                library()
+            }
+        }
     }
 }
-async function start() {
-    config = await api('init');
-    $('aiRow').hidden = !config.ai
-    Object.entries(config.topics).forEach(([k, name], i) => {
-        let b = document.createElement('button');
-        b.textContent = ['飞机升力', '月相', '彩虹', '声波', '蓝天'][i];
-        b.title = name
-        b.onclick = () => {
-            $('topic').value = name;
-            $('ai').checked = false;
-            setMode(false);
-            mark();
-            plan()
-        };
-        $('pills').append(b)
-    })
-    install(config.sample, !!config.cuts.length)
+handle('open', () => $('jsonFile').click())
+$('jsonFile').onchange = action(async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    e.target.value = ''
+    let p = JSON.parse(await f.text())
+    if (!Array.isArray(p.scenes) || !p.scenes.length || p.scenes.length > 180 || typeof p.topic !== 'string' || p.scenes.some(s => typeof s.title !== 'string' || typeof s.text !== 'string')) throw Error('无效的项目文件。')
+    delete p.movie;
+    delete p.cuts;
+    delete p.id
+    if (p.scenes.some(s => s.asset) && confirm('项目引用本机素材。若从其他电脑导入，可以移除素材并使用图解。是否移除？'))
+        for (let s of p.scenes) {
+            delete s.asset;
+            delete s.credit
+        }
+    install(p);
+    show('desk')
+})
+
+function download(name, blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => release({
+        src: a.href
+    }), 5000)
 }
-start().catch(e => notify('启动失败 · ' + e.message))
+
+function copyTemplate() {
+    let t = d.topic,
+        q = d.scenes[0].text
+    $('copy').value = ({
+        '哔哩哔哩': t + ' | 动画拆解\n' + q + '\n本期要点：' + d.scenes.slice(0, 6).map(s => s.title).join('、'),
+        '抖音': t + '\n' + q + '\n#科普 #涨知识',
+        '小红书': '今天弄懂了「' + t + '」\n' + d.scenes.slice(0, 5).map((s, i) => pad(i + 1) + ' · ' + s.title).join('\n') + '\n#学习笔记'
+    })[$('platform').value]
+}
+
+function bibliography() {
+    return [...d.sources, ...d.scenes.map(s => s.credit).filter(Boolean)].map((s, i) => '[' + (i + 1) + '] ' + s.title + '\n' + (s.url || '本地资料') + '\n' + (s.license || '') + (s.via?.startsWith('维基') ? 'Wikipedia 贡献者 · 原文节选及编辑 · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/' : '')).join('\n\n')
+}
+handle('export', () => {
+    validate();
+    movie.pause();
+    $('audio').pause()
+    const el = $('files');
+    el.replaceChildren()
+    for (const [ext, label] of [
+            ['mp4', '下载视频'],
+            ['m4a', '播客音频'],
+            ['srt', '字幕文件']
+        ]) {
+        const a = document.createElement('a');
+        a.className = 'soft';
+        a.textContent = label
+        if (d.movie && !(d.movie === 'flight' && ext === 'm4a')) {
+            a.href = '/media/' + d.movie + '.' + ext;
+            a.download = d.topic + '.' + ext
+        } else a.classList.add('off')
+        el.append(a)
+    }
+    for (const [ext, label, fn] of [
+            ['jpg', '当前镜头封面', () => api('cover', {
+                project: d,
+                index: at
+            })],
+            ['json', '可编辑项目', () => new Blob([JSON.stringify(d, null, 2)])],
+            ['txt', '讲稿与引用', () => new Blob([d.topic + '\n\n' + d.scenes.map(s => s.title + '\n' + s.text + (s.refs || []).map(n => '[' + n + ']').join('') + '\n' + (s.en || '')).join('\n\n') + '\n\n' + bibliography()])]
+        ]) {
+        const b = document.createElement('button');
+        b.className = 'light';
+        b.textContent = label
+        b.onclick = async () => {
+            try {
+                download(d.topic + '.' + ext, await fn())
+            } catch (e) {
+                b.textContent = '导出失败'
+            }
+        }
+        el.append(b)
+    }
+    copyTemplate();
+    $('downloads').showModal()
+})
+$('platform').onchange = copyTemplate
+handle('write', async () => {
+    if (!config.status.connected) {
+        $('downloads').close();
+        requireDS()
+    }
+    $('write').disabled = true
+    try {
+        $('copy').value = (await assist('copy', $('platform').value)).copy
+    } catch (e) {
+        $('downloads').close();
+        notify(e.message)
+    } finally {
+        $('write').disabled = false
+    }
+})
+handle('copyText', async () => {
+    let a = $('copy');
+    a.select()
+    try {
+        await navigator.clipboard.writeText(a.value)
+    } catch {
+        document.execCommand('copy')
+    }
+    $('downloads').close();
+    notify('已复制发布文案')
+})
+
+function promptHome(topic) {
+    show('home');
+    $('question').value = topic;
+    $('clearNote').click();
+    $('question').focus()
+}
+
+function courseCards() {
+    $('lessons').replaceChildren()
+    for (const l of get('course', [])) {
+        const b = document.createElement('button');
+        b.className = 'lesson';
+        b.textContent = l.title + ' · ' + l.goal;
+        b.onclick = () => promptHome(l.title)
+        $('lessons').append(b)
+    }
+}
+handle('course', async () => {
+    const q = $('courseName').value.trim()
+    if (!q) throw Error('请输入课程主题。')
+    $('course').disabled = true
+    try {
+        const a = await assist('course', q);
+        store('course', a.lessons);
+        courseCards()
+    } finally {
+        $('course').disabled = false
+    }
+})
+setInterval(() => {
+    if (d && !movie.paused && !movie.ended && !movie.seeking && !document.hidden) store('played', get('played', 0) + 1)
+}, 1000)
+
+function learn() {
+    const items = get('shelf', [])
+    fill($('stats'), [
+        ['作品', items.length],
+        ['观看时长', clock(get('played', 0))],
+        ['收藏分镜', items.reduce((n, s) => n + s.scenes.length, 0)]
+    ].map(([k, v]) => '<div class="paper"><b>' + v + '</b>' + k + '</div>').join(''))
+    const cards = d.scenes.slice(0, 8)
+    let html = '',
+        w = 640,
+        h = 396
+    cards.forEach((s, i) => {
+        const a = 2 * Math.PI * i / cards.length,
+            x = 320 + 220 * Math.cos(a),
+            y = 198 + 151 * Math.sin(a)
+        html += '<line x1="320" y1="198" x2="' + x + '" y2="' + y + '" stroke="#c0b8ee" stroke-width="1.8"/><g data-pos="' + i + '" transform="translate(' + x + ' ' + y + ')"><rect x="-84" y="-21" width="168" height="42" rx="17" fill="#eeeaff"/><text text-anchor="middle" y="6" font-size="15" fill="#5347b4">' + esc(s.title.slice(0, 10)) + '</text></g>'
+    })
+    fill($('map'), '<small>当前作品 · ' + esc(d.topic) + ' · 点击节点查看前八个镜头</small><svg viewBox="0 0 640 396">' + html + '<rect x="232" y="172" width="176" height="52" rx="23" fill="#5848d8"/><text text-anchor="middle" x="320" y="204" fill="white" font-size="16">' + esc(d.topic.slice(0, 10)) + '</text></svg>')
+    all('#map g').forEach(el => el.onclick = () => {
+        show('desk');
+        $('frames').children[+el.dataset.pos].click()
+    })
+    $('rec').replaceChildren()
+    const themes = [
+        ['黑洞', '引力波是怎么产生的？'],
+        ['月', '为什么会发生月食？'],
+        ['飞机', '直升机如何悬停？'],
+        ['彩虹', '为什么会有双彩虹？'],
+        ['声', '耳机为什么能降噪？'],
+        ['天空', '为什么日落偏红？'],
+        ['极光', '什么是太阳风？']
+    ]
+    const interests = [...items.map(x => x.topic), d.topic].join(' ')
+    let qs = themes.filter(([k]) => interests.includes(k)).map(p => p[1])
+    for (let q of [...new Set([...qs, ...d.scenes.slice(0, 2).map(s => s.title + ' 的科学原理'), '为什么会有潮汐？'])].slice(0, 3)) {
+        const b = document.createElement('button');
+        b.className = 'lesson';
+        b.textContent = q;
+        b.onclick = () => promptHome(q);
+        $('rec').append(b)
+    }
+    courseCards()
+    const test = Array.isArray(d.quiz) && d.quiz.length ? d.quiz : d.scenes.slice(0, 3).map(s => ({
+        q: '如何解释「' + s.title + '」？',
+        a: s.text
+    }))
+    fill($('test'), test.map(s => '<details><summary>' + esc(s.q) + '</summary><p class="mini">' + esc(s.a) + '</p></details>').join('') + '<button class="soft" id="quiz">DeepSeek 出题</button>')
+    handle('quiz', async () => {
+        const a = await assist('quiz');
+        d.quiz = a.quiz;
+        learn()
+    })
+}
+async function boot() {
+    config = await api('init');
+    status(config.status)
+    if (config.status.connected) $('engine').value = 'deepseek'
+    privacy();
+    install(config.lessons.hole);
+    gallery()
+}
+boot().catch(e => notify('启动失败 · ' + e.message))

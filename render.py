@@ -1,9 +1,10 @@
 from pathlib import Path
-import re, tempfile, subprocess, wave, bisect, math
+import re, tempfile, subprocess, wave, bisect
 from functools import lru_cache
 import numpy as np
 import skia as sk
-from visual import draw, chunks
+from art import draw, size
+import speech, media
 from core import stage
 from story import check
 import imageio_ffmpeg
@@ -46,48 +47,7 @@ def stamp(seconds):
 
 
 def soundtrack(d, progress):
-    audio = []
-    cuts = [0]
-    subs = []
-    dur = 0
-    speed = d.get("speed", 1)
-    rate = 0.91 * speed
-    for i, s in enumerate(d["scenes"]):
-        progress(
-            int(24 * i / len(d["scenes"])), f"准备旁白 · {i + 1}/{len(d['scenes'])}"
-        )
-        parts = [np.zeros(int(SR * 0.33), np.float32)]
-        for line in chunks(s["text"]):
-            a = (
-                speak(line, rate)
-                if d.get("voice", True)
-                else np.zeros(int(SR * max(1.35, len(line) / 5 / speed)), np.float32)
-            )
-            start = (dur + sum(map(len, parts))) / SR
-            subs.append((start, start + len(a) / SR + 0.1, line))
-            parts.extend([a, np.zeros(int(SR * 0.19), np.float32)])
-        seq = np.concatenate(parts)
-        frames = math.ceil(max(2.5, len(seq) / SR + 0.36) * FPS)
-        cuts.append(cuts[-1] + frames)
-        size = round(cuts[-1] * SR / FPS) - dur
-        sound = np.pad(seq, (0, size - len(seq)))
-        if d.get("chime", True):
-            # Original bell notes, with a soft attack and no external assets.
-            for j, f in enumerate([1, 1.5]):
-                x = np.arange(SR) / SR
-                v = (
-                    0.057
-                    * np.sin(
-                        x * 2 * np.pi * [392, 494, 587, 659, 784, 587, 494, 392][i] * f
-                    )
-                    * np.exp(-6 * x)
-                    * (1 - np.exp(-125 * x))
-                )
-                ofs = j * 4900
-                sound[ofs : ofs + SR] += v
-        audio.append(sound)
-        dur += size
-    return np.concatenate(audio), cuts, subs
+    return speech.build(d, progress, FPS)
 
 
 def generate(d, output, progress=lambda *_: None):
@@ -96,6 +56,7 @@ def generate(d, output, progress=lambda *_: None):
     width = d.get("width", 1280)
     if width not in (1280, 1920) or d.get("speed", 1) not in (0.85, 1, 1.15):
         raise ValueError("请检查画质和语速。")
+    outw, outh = size(d, width)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         root = Path(temp)
         wav = root / "voice.wav"
@@ -113,14 +74,28 @@ def generate(d, output, progress=lambda *_: None):
             n = cuts[i + 1] - cuts[i]
             p = (frame - cuts[i]) / n
             a, b, caption = subs[max(0, bisect.bisect_right(starts, t) - 1)]
-            im = draw(d, i, p, width, n / FPS, caption if a - 0.01 <= t <= b else "")
+            level = (
+                float(np.abs(audio[int(t * SR) : int(t * SR) + 1300]).mean())
+                if d.get("host")
+                else 0
+            )
+            im = draw(
+                d,
+                i,
+                p,
+                width,
+                n / FPS,
+                caption if a - 0.01 <= t <= b else "",
+                level=level,
+                media=media.frame(d["scenes"][i].get("asset"), p * n / FPS),
+            )
             return np.ascontiguousarray(
                 im.toarray(colorType=sk.ColorType.kRGB_888x_ColorType)[:, :, :3]
             )
 
         def update(frame):
             progress(
-                24 + int(72 * frame / cuts[-1]),
+                30 + int(66 * frame / cuts[-1]),
                 "绘制动画 · "
                 + str(bisect.bisect_right(cuts, frame))
                 + "/"
@@ -131,8 +106,8 @@ def generate(d, output, progress=lambda *_: None):
             scene,
             picture,
             cuts[-1] / FPS,
-            width,
-            width * 9 // 16,
+            outw,
+            outh,
             FPS,
             cuts=cuts,
             threads=5,
@@ -166,5 +141,20 @@ def generate(d, output, progress=lambda *_: None):
             ),
             encoding="utf-8",
         )
+        subprocess.run(
+            [
+                imageio_ffmpeg.get_ffmpeg_exe(),
+                "-v",
+                "error",
+                "-i",
+                str(root / "final.mp4"),
+                "-vn",
+                "-c:a",
+                "copy",
+                str(root / "audio.m4a"),
+            ],
+            check=True,
+        )
+        (root / "audio.m4a").replace(output.with_suffix(".m4a"))
         (root / "final.mp4").replace(output)
         return [i / FPS for i in cuts]

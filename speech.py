@@ -1,0 +1,222 @@
+import asyncio, edge_tts, io, wave, subprocess, re, math, time
+import imageio_ffmpeg
+import numpy as np
+from functools import lru_cache
+import research
+
+SR = 44100
+ONLINE = {
+    "warm": ("zh-CN-XiaoxiaoNeural", -6),
+    "bright": ("zh-CN-XiaoyiNeural", -3),
+    "young": ("zh-CN-YunxiNeural", -4),
+    "calm": ("zh-CN-YunyangNeural", -8),
+    "english": ("en-US-JennyNeural", -5),
+}
+
+
+def voice_for(d, i):
+    who = d.get("speaker", "local") if d.get("voice", True) else "mute"
+    s = d["scenes"][i]
+    if who == "duo":
+        return (
+            "warm"
+            if s.get("role", "ask" if i % 2 == 0 else "answer") == "ask"
+            else "young"
+        )
+    return who
+
+
+async def online(voice, text, rate):
+    actor, extra = ONLINE[voice]
+    engine = edge_tts.Communicate(
+        text,
+        actor,
+        rate=f"{round(100 * (rate - 1)) + extra:+d}%",
+        boundary="WordBoundary",
+        connect_timeout=9,
+        receive_timeout=24,
+    )
+    audio = bytearray()
+    marks = []
+    async for x in engine.stream():
+        if x["type"] == "audio":
+            audio.extend(x["data"])
+        elif x["type"] == "WordBoundary":
+            marks.append(x)
+    return bytes(audio), marks
+
+
+def decode(raw, speed=1.0):
+    cmd = [
+        imageio_ffmpeg.get_ffmpeg_exe(),
+        "-v",
+        "error",
+        "-i",
+        "pipe:0",
+        "-ac",
+        "1",
+        "-ar",
+        str(SR),
+    ]
+    if speed != 1:
+        cmd += ["-af", f"atempo={speed}"]
+    cmd += ["-f", "f32le", "pipe:1"]
+    return np.frombuffer(
+        subprocess.run(
+            cmd, input=raw, stdout=subprocess.PIPE, check=True, timeout=25
+        ).stdout,
+        dtype="<f4",
+    )
+
+
+@lru_cache(maxsize=24)
+def natural(voice, text, speed):
+    if voice in ONLINE:
+        for attempt in range(2):
+            try:
+                raw, marks = asyncio.run(online(voice, text, speed))
+                a = decode(raw)
+                if len(a) < 3000:
+                    raise ValueError()
+                break
+            except Exception:
+                if attempt:
+                    raise ValueError(
+                        "在线配音暂时不可用，请稍后重试或切换本地配音。"
+                    ) from None
+                time.sleep(0.35)
+    elif voice in ("stella", "tide"):
+        raw = research.request(
+            "v1/tools/tts", dict(text=text, voice_id=voice, format="wav")
+        )
+        a = decode(raw, speed)
+        marks = []
+    else:
+        raise ValueError("请选择可用音色。")
+    if not len(a) or np.max(np.abs(a)) < 0.002:
+        raise ValueError("配音为空，请调整文本。")
+    return a * min(3, 0.83 / np.max(np.abs(a))), marks
+
+
+def subtitle_lines(text, maxlen=23):
+    out = []
+    while len(text) > maxlen + 2:
+        end = max(
+            [
+                i + 1
+                for i, x in enumerate(text[: maxlen + 2])
+                if x in "！？。，：、； ,." and i > 5
+            ]
+            or [maxlen]
+        )
+        if len(text) - end <= 4:
+            end = max(7, len(text) // 2)
+        out.append(text[:end])
+        text = text[end:]
+    if text:
+        out.append(text)
+    return out
+
+
+def timings(lines, marks, length):
+    # Approximate only when a synthesizer does not return word times.
+    clean = lambda x: len(re.sub("[^a-zA-Z0-9一-鿿]", "", x))
+    n = sum(clean(x) for x in lines) or 1
+    words = []
+    i = 0
+    for m in marks:
+        words.append((i, m["offset"] / 1e7))
+        i += clean(m["text"])
+    result = [0]
+    j = 0
+    for line in lines[:-1]:
+        j += clean(line)
+        t = length * j / n
+        if words and abs(i - n) <= 2:
+            closest = min(words, key=lambda x: abs(x[0] - j))
+            if abs(closest[1] - t) < max(0.8, length * 0.15):
+                t = closest[1]
+        result.append(
+            min(length - (len(lines) - len(result)) * 0.08, max(result[-1] + 0.08, t))
+        )
+    return result + [length]
+
+
+def sentence(voice, text, speed):
+    if not re.search("[a-zA-Z0-9一-鿿]", text):
+        raise ValueError("旁白需要包含可读文字。")
+    if voice == "mute":
+        return np.zeros(int(SR * max(1.5, len(text) / 4.4 / speed)), np.float32), []
+    if voice == "local":
+        from render import speak
+
+        return speak(text, 0.91 * speed), []
+    return natural(voice, text, speed)
+
+
+def raw_wav(a):
+    f = io.BytesIO()
+    with wave.open(f, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((a.clip(-1, 1) * 32767).astype("<i2").tobytes())
+    return f.getvalue()
+
+
+def build(d, progress, fps):
+    audio = []
+    cuts = [0]
+    subs = []
+    dur = 0
+    speed = d.get("speed", 1)
+    if speed not in (0.85, 1, 1.15):
+        raise ValueError("语速无效")
+    for i, s in enumerate(d["scenes"]):
+        progress(
+            int(30 * i / len(d["scenes"])), f"合成配音 · {i + 1}/{len(d['scenes'])}"
+        )
+        voice = voice_for(d, i)
+        text = s.get("en") if voice == "english" else s["text"]
+        if not text:
+            raise ValueError("请先补充每个镜头的英文译文。")
+        a, marks = sentence(voice, text, speed)
+        if len(a) > SR * 110:
+            raise ValueError("旁白过长，请拆分为多个镜头。")
+        intro = 0.26 if i else 0.4
+        length = len(a) / SR
+        lines = subtitle_lines(s["text"], 16 if d.get("ratio") == "9:16" else 26)
+        times = timings(lines, marks if voice != "english" else [], length)
+        for j, line in enumerate(lines):
+            subs.append(
+                (dur / SR + intro + times[j], dur / SR + intro + times[j + 1], line)
+            )
+        seconds = max(2.25, intro + length + 0.23) + float(s.get("hold", 0))
+        frames = math.ceil(seconds * fps)
+        cuts.append(cuts[-1] + frames)
+        size = round(cuts[-1] * SR / fps) - dur
+        pos = round(intro * SR)
+        sound = np.pad(a, (pos, size - len(a) - pos))
+        if d.get("chime", False):
+            x = np.arange(SR) / SR
+            sound[:SR] += (
+                0.032
+                * np.sin(
+                    x * 2 * np.pi * [392, 494, 587, 659, 784, 587, 494, 392][i % 8]
+                )
+                * np.exp(-6 * x)
+                * (1 - np.exp(-125 * x))
+            )
+        if d.get("music", False):
+            x = np.arange(size) / SR
+            f = [130.81, 110, 87.31, 98][i % 4]
+            for k in [1, 1.5, 2, 3]:
+                sound += (
+                    0.008
+                    * np.sin(x * 2 * np.pi * f * k)
+                    * np.minimum(1, x * 1.7)
+                    * np.minimum(1, (seconds - x) * 1.6)
+                )
+        audio.append(sound)
+        dur += size
+    return np.concatenate(audio), cuts, subs

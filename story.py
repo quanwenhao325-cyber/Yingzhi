@@ -191,15 +191,24 @@ def extract(title, note):
 def check(d):
     if (
         not isinstance(d, dict)
-        or d.get("kind") not in [*BOOK, "notes"]
+        or d.get("kind") not in [*BOOK, "notes", "hole"]
         or not isinstance(d.get("scenes"), list)
-        or not 1 <= len(d["scenes"]) <= 8
+        or not 1 <= len(d["scenes"]) <= 180
     ):
-        raise ValueError("需要 1 到 8 个分镜。")
+        raise ValueError("需要 1 到 180 个分镜。")
+    if not isinstance(d.get("topic"), str) or len(d["topic"]) > 160:
+        raise ValueError("请填写有效主题。")
     for s in d["scenes"]:
-        for k, limit in [("title", 24), ("text", 100)]:
+        if not 0 <= float(s.get("hold", 0)) <= 12:
+            raise ValueError("停留时间超出范围。")
+        if s.get("shot") not in (None, 99) and (
+            not isinstance(s["shot"], int)
+            or not 0 <= s["shot"] < (6 if d["kind"] == "hole" else 5)
+        ):
+            raise ValueError("画面编号错误。")
+        for k, limit in [("title", 24), ("text", 220)]:
             if not isinstance(s.get(k), str) or not 0 < len(s[k].strip()) <= limit:
-                raise ValueError("分镜标题需为 1–24 字，旁白需为 1–100 字。")
+                raise ValueError("分镜标题需为 1–24 字，旁白需为 1–220 字。")
     return d
 
 

@@ -1,37 +1,97 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>映知 · Cinetic Lab</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"></head>
-<body><header><div class="wrap bar">
-<svg width="36" height="36" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="#3958e8"/><path d="M10 10L20 16L10 22ZM10 25L19 20L10 32Z" fill="#a5e7ff"/><path d="M19 8L34 19.5L19 32L24 20Z" fill="white"/></svg>
-<strong>映知</strong><b>CINETIC LAB</b><span class="divide"></span><span class="sub">科普视频工作台</span>
-<div class="spacer"></div><button id="load" class="quiet"><i data-icon="folder"></i>打开项目</button><input hidden type="file" id="jsonFile" accept=".json"><button id="save" class="quiet"><i data-icon="save"></i>保存项目</button><button id="help" class="quiet" aria-label="使用说明"><i data-icon="help"></i></button>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>映知 · 科普创作工作室</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"></head>
+<body>
+<header><div class="bar wrap">
+<button id="logo"><svg viewBox="0 0 44 44" width="36" height="36"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#9593ff"/><stop offset="1" stop-color="#4c34d9"/></linearGradient></defs><rect x="1" y="1" width="42" height="42" rx="13" fill="url(#g)"/><path d="M12 11L22 17L12 23ZM12 26L21 21L12 34ZM21 9L36 21L21 34L26 21Z" fill="#fff"/></svg>映知</button>
+<nav><button data-page="home" class="active">探索</button><button data-page="desk">工作室</button><button data-page="library">作品库</button><button data-page="learn">学习</button></nav>
+<button id="settings" aria-label="模型设置"><i data-i="gear"></i><span>模型设置</span><b id="linkDot"></b></button>
 </div></header>
-<main class="wrap">
-<aside>
-<section><h2><i data-icon="spark"></i>创作内容 <span class="spacer"></span><small id="mode">本地模式</small></h2>
-<div class="switch"><button id="quick" class="on">输入主题</button><button id="import">导入资料</button></div>
-<div id="topicPane"><textarea id="topic" maxlength="64" placeholder="输入想讲解的科学问题…" rows="2"></textarea>
-<div class="muted mini">内置选题</div><div id="pills"></div></div>
-<div id="notePane" hidden><button class="dashed" id="upload"><i data-icon="upload"></i>PDF / TXT / MD</button><input type="file" id="file" hidden accept=".pdf,.txt,.md"><textarea rows="5" maxlength="30000" id="note" placeholder="粘贴课程笔记或文章，自动提取关键句…"></textarea><div class="muted mini" id="fileInfo">文字版 PDF 最多读取前 25 页</div></div>
-<label class="switchrow" id="aiRow" hidden>联网 AI 编写分镜<input type="checkbox" id="ai"></label>
-<div class="hint" id="tip">新选题可导入讲解资料，自动提取分镜。</div>
-<button class="secondary wide" id="plan"><i data-icon="layers"></i>生成分镜</button>
-</section>
-<section><h2><i data-icon="sliders"></i>视频设置</h2>
-<label class="row">画面配色<select id="theme"><option>深海蓝</option><option>松石绿</option><option>星云紫</option></select></label>
-<label class="row">画面尺寸<select id="width"><option value="1280">高清 · 720p</option><option value="1920">全高清 · 1080p</option></select></label>
-<label class="row">旁白语速<select id="speed"><option value="0.85">舒缓 · 0.85×</option><option value="1" selected>自然 · 1.0×</option><option value="1.15">轻快 · 1.15×</option></select></label>
-<div class="toggles"><label>中文配音<input type="checkbox" id="voice" checked></label><label>字幕<input type="checkbox" id="captions" checked></label><label>音效<input type="checkbox" id="chime" checked></label></div>
-<button id="render" class="primary wide"><i data-icon="movie"></i><span>生成视频</span></button>
-<div id="progress" hidden><progress max="100" value="0"></progress><div class="mini muted" aria-live="polite"></div></div></section>
-</aside>
-<article>
-<div class="headline"><h1 id="title">飞机为什么能飞起来？</h1><div class="spacer"></div><a class="quiet" id="srt"><i data-icon="text"></i>字幕</a><a class="dl" id="mp4"><i data-icon="download"></i>导出 MP4</a></div>
-<div class="player" id="player">
-<div class="stage"><img id="still" alt="分镜画面"><video id="movie" playsinline preload="metadata"></video><span id="badge" hidden>静帧预览</span></div>
-<div class="transport"><button id="play" aria-label="播放视频"><i data-icon="play"></i></button><span id="now">00:00</span><input id="seek" aria-label="播放进度" type="range" min="0" step=".01" value="0"><span id="total">00:39</span><button id="mute" aria-label="静音"><i data-icon="volume"></i></button><button id="full" aria-label="全屏"><i data-icon="full"></i></button></div>
+<main>
+<div id="home" class="page wrap">
+<section class="hero">
+<div class="hintline"><i data-i="stars"></i> 科普视频创作</div>
+<h1>今天，想<span>弄懂</span>什么？</h1>
+<p class="sub">从一个问题出发，找到资料，做成有声动画。</p>
+<div class="composer">
+<textarea id="question" rows="2" maxlength="120" placeholder="比如，为什么会有极光？" aria-label="你的科学问题"></textarea>
+<div id="inputExtra" hidden><textarea id="note" rows="4" maxlength="30000" placeholder="在这里粘贴笔记，或导入文字版 PDF、TXT、MD"></textarea><div class="row"><button class="light" id="pick"><i data-i="upload"></i>选择文件</button><small id="fileInfo">最多 12 MB</small><button id="clearNote">移除</button></div></div>
+<div class="row tools"><button id="attach" title="添加资料" aria-label="添加资料"><i data-i="clip"></i></button><button id="mic" title="语音输入" aria-label="语音输入"><i data-i="mic"></i></button><label class="pill"><i data-i="globe"></i><select id="engine" aria-label="资料来源"><option value="public">公开资料</option><option value="deepseek">DeepSeek 全网</option><option value="local">本地资料</option></select></label><select class="pill" id="scope" aria-label="搜索范围"><option value="global">中英检索</option><option value="zh">中文优先</option><option value="deep">深度研究</option></select><button id="prefs" class="push"><i data-i="sliders"></i>偏好</button></div>
 </div>
-<section id="timeline"><h2>分镜脚本 <small id="count"></small><div class="spacer"></div><span class="muted mini" id="instruction">选择画面以编辑旁白</span></h2><div id="frames"></div>
-<div id="editor"><div class="edithead"><b id="number">01</b><input maxlength="24" aria-label="分镜标题" id="sceneTitle"><button class="quiet" id="add">＋ 添加</button><button class="quiet" id="remove" aria-label="删除分镜"><i data-icon="trash"></i></button></div><textarea rows="2" id="script" maxlength="100" aria-label="旁白"></textarea></div>
-</section></article></main>
-<dialog id="info"><h2>如何制作第一支视频</h2><p>选一个内置选题，或导入资料生成分镜。导入模式按原文顺序摘取关键句，建议逐条检查，调整标题和旁白。</p><p>内置选题有专属动画，资料和 AI 稿件使用动态知识卡片。编辑后点击「生成视频」，保持此页面打开，即可预览、下载 MP4 和 SRT。</p><p>「保存项目」下载可重新编辑的 JSON。关闭本地服务后临时视频会清除，请先导出。</p><p>默认离线运行。按说明文件设置 CINETIC_API_KEY 并重启，即可选择联网 AI 编写新主题。仅在勾选后将主题或资料发送给你配置的模型。</p><button class="primary wide" id="close">知道了</button></dialog>
+<div id="prefPane" class="paper" hidden>
+<div class="grid"><label>讲解层次<select id="level"><option>通俗易懂</option><option>儿童启蒙</option><option>进阶学习</option><option>专业深入</option><option>AI 自适应</option></select></label>
+<label>目标秒数<input id="seconds" type="number" min="15" max="1800" value="60"></label>
+<label>默认配音<select id="defaultVoice"></select></label>
+<label>画幅<select id="defaultRatio"><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
+</div><div class="mini">讲解层次和 15–1800 秒的目标时长用于 DeepSeek 写稿，成片以实际语音为准。公开模式只摘录可用内容。</div></div>
+<div class="row centered actions"><button class="soft" id="explore"><i data-i="search"></i>先看讲解</button><button class="primary" id="auto"><i data-i="movie"></i>一键生成视频</button></div>
+<div class="mini" id="privacy"></div>
+<div class="row centered" id="homeProgress" hidden><i class="spinner"></i><span>检索中</span></div>
+</section>
+<section class="examples">
+<div class="row"><h2>灵感放映厅</h2><button id="swap" class="push muted"><i data-i="swap"></i>换一组</button></div>
+<div class="cards" id="examples"></div>
+</section></div>
+<div id="read" hidden class="page wrap">
+<div class="row heading"><button class="light" data-go="home"><i data-i="back"></i>返回探索</button><button class="primary push" id="edit">进入工作室 <i data-i="next"></i></button></div>
+<div class="reading"><div class="paper" id="answer"></div><aside><div class="paper"><h3>资料与出处</h3><div id="citations"></div></div><div class="paper" id="chatPlace"></div></aside></div>
+</div>
+<div id="desk" hidden class="page wrap">
+<div class="row heading"><input id="name" aria-label="作品名" maxlength="100"><button class="light" id="readagain" title="讲解与来源"><i data-i="book"></i><span>讲解与来源</span></button><button id="save" class="light"><i data-i="save"></i>保存</button><button class="primary" id="export"><i data-i="down"></i>导出</button></div>
+<div class="workspace">
+<div class="view">
+<div class="player" id="player"><div class="stage"><img id="still" alt="当前分镜"><video playsinline id="movie" preload="metadata" hidden></video><b id="badge">静帧</b></div>
+<div class="transport row"><button id="play" aria-label="播放"><i data-i="play"></i></button><span id="now">00:00</span><input type="range" id="seek" step=".01" value="0" min="0" aria-label="播放进度"><span id="total">--:--</span><button id="mute" aria-label="静音"><i data-i="volume"></i></button><button id="full" aria-label="全屏"><i data-i="full"></i></button></div></div>
+<section class="paper" id="timeline"><div class="row"><h3>分镜时间轴</h3><small id="count"></small><button class="push muted" id="prev" aria-label="左移">←</button><button class="muted" id="next" aria-label="右移">→</button><button id="add" class="muted">＋ 添加</button></div>
+<div id="frames"></div>
+<div class="row"><b id="number"></b><input id="sceneTitle" maxlength="24" aria-label="分镜标题"><button id="remove" aria-label="删除此镜"><i data-i="trash"></i></button></div>
+<textarea id="script" rows="3" maxlength="220" placeholder="输入中文旁白" aria-label="旁白"></textarea>
+<textarea id="translation" rows="2" maxlength="400" placeholder="英文译文，可自行填写" aria-label="英文译文" hidden></textarea>
+<div class="row foot"><div id="sceneSource"></div><button class="light push" id="ask"><i data-i="chat"></i>暂停追问</button></div>
+</section></div>
+<aside id="side"><section class="paper">
+<div class="tabs"><button class="on" data-tab="voices">声音</button><button data-tab="visuals">画面</button><button data-tab="assets">素材</button></div>
+<div id="voices" class="panel">
+<label>旁白音色<select id="speaker"></select></label>
+<label id="roleLabel" hidden>当前发言人<select id="role"><option value="ask">晓晓 · 提问</option><option value="answer">云希 · 解释</option></select></label>
+<label>语速<select id="speed"><option value="0.85">舒缓 · 0.85×</option><option value="1" selected>自然 · 1.0×</option><option value="1.15">轻快 · 1.15×</option></select></label>
+<button class="soft wide" id="listen"><i data-i="head"></i>试听当前镜头</button><audio id="audio" hidden controls></audio>
+<p class="mini" id="voiceTip"></p>
+<label class="toggle">画面字幕<input id="captions" type="checkbox" checked></label>
+<label class="toggle">双语字幕<input id="bilingual" type="checkbox"></label>
+<button id="translate" class="soft wide" hidden>DeepSeek 翻译全部旁白</button>
+<label class="toggle">背景音乐<input id="music" type="checkbox"></label>
+<label class="toggle">转场提示音<input id="chime" type="checkbox"></label>
+</div>
+<div id="visuals" class="panel" hidden>
+<label>画面风格<select id="style"><option value="auto">智能匹配</option><option value="blue">科学蓝图</option><option value="clean">极简深色</option><option value="chalk">黑板课堂</option><option value="flat">扁平插画</option><option value="3d">立体轨道</option><option value="cinema">电影暗调</option></select></label>
+<label>画幅<select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
+<label>清晰度<select id="width"><option value="1280">高清 · 720p</option><option value="1920">全高清 · 1080p</option></select></label>
+<label>镜尾停留（秒）<input id="hold" type="number" step=".25" min="0" max="12"></label>
+<label id="graphLabel">单镜图解<select id="diagram"><option value="flow">过程</option><option value="compare">对比</option><option value="orbit">关联轨道</option><option value="wave">波动</option><option value="focus">重点</option></select></label>
+<label id="labelsLabel">图中文字<input id="labels" placeholder="用逗号分开，最多三项"></label>
+<label class="toggle">卡通讲解员<input type="checkbox" id="host"></label>
+<p class="mini">专属动画使用固定构图。资料分镜可调整图解和关键词。拖动缩略图或用箭头排序。</p>
+</div>
+<div id="assets" class="panel" hidden>
+<b>为当前镜头配图</b>
+<button class="light wide" id="own"><i data-i="upload"></i>导入图片或视频</button>
+<p class="mini">JPG、PNG、MP4、MOV 或 WebM，最多 50 MB。视频截取前 15 秒并静音循环。</p>
+<div class="row"><input id="keyword" placeholder="素材关键词，建议用英语"><button id="findClip" class="soft">找视频</button></div><div id="clipList"></div>
+<p class="mini">搜索 Wikimedia Commons 上标注为 CC0 或公有领域的片段。请核实授权和内容后使用。</p>
+<button class="light wide" id="paint">生成 AI 插画</button><button class="wide" id="resetAsset">还原图解</button>
+<div id="credit" class="mini"></div>
+</div></section>
+<section class="paper"><div class="row"><h3>合成视频</h3><small class="push" id="format"></small></div>
+<p class="mini" id="estimate"></p><button class="primary wide" id="render"><i data-i="movie"></i>生成视频</button>
+<div id="progress" hidden><progress max="100"></progress><p class="mini"></p></div>
+</section>
+<section class="paper" id="chatDesk" hidden></section>
+</aside></div></div>
+<div class="wrap page" id="library" hidden><div class="row heading"><h2>我的作品</h2><button id="open" class="light push"><i data-i="upload"></i>打开项目</button><button class="primary" data-go="home">＋ 新创作</button></div><div id="shelf"></div></div>
+<div class="wrap page" id="learn" hidden><h2>学习空间</h2><div id="stats"></div><div class="reading"><div><section class="paper"><h3>知识地图</h3><div id="map"></div></section><section class="paper"><h3>系列课程</h3><div class="row"><input id="courseName" placeholder="想系统学习的主题"><button id="course" class="soft">规划六节课</button></div><div id="lessons"></div></section></div><aside><section class="paper"><h3>今日推荐</h3><div id="rec"></div></section><section class="paper"><h3>自测与复习</h3><div id="test"></div></section></aside></div></div>
+</main>
+<dialog id="config"><h2>模型设置</h2><p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label><label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini" id="usage"></p><p class="mini">联网写稿、翻译、追问、课程和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p><button class="soft wide" data-close>完成</button></dialog>
+<dialog id="downloads"><h2>导出与发布</h2><div class="grid" id="files"></div><p class="mini">MP4、音频和字幕需要先合成。项目 JSON 不包含本地素材和密钥。</p><label>发布平台<select id="platform"><option>哔哩哔哩</option><option>抖音</option><option>小红书</option></select></label><textarea id="copy" rows="5"></textarea><div class="row"><button id="write" class="light">DeepSeek 润色</button><button id="copyText" class="soft">复制文案</button><button class="primary push" data-close>完成</button></div></dialog>
+<div id="chat"><h3>继续追问</h3><div id="messages"></div><textarea rows="2" id="followup" placeholder="能换个例子解释吗？"></textarea><button class="soft wide" id="send">问 DeepSeek</button></div>
+<input type="file" id="docs" accept=".txt,.md,.pdf" hidden><input type="file" id="jsonFile" accept=".json" hidden><input type="file" id="assetFile" accept=".jpg,.jpeg,.png,.mov,.mp4,.webm" hidden>
 <div id="toast" role="status" hidden></div><script src="/lab.js"></script></body></html>
