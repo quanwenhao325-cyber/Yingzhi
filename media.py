@@ -129,10 +129,10 @@ def video(raw):
             "-i",
             str(src),
             "-t",
-            "15",
+            "123",  # 110 s narration + 12 s hold + lead-in, tail and rounding
             "-an",
             "-vf",
-            "fps=24,scale=1920:1080:force_original_aspect_ratio=decrease",
+            "fps=24,scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease",
             "-q:v",
             "3",
             str(tmp / "%03d.jpg"),
@@ -156,9 +156,12 @@ def frame(name, t):
     if not re.fullmatch("[0-9a-f]{32}", name):
         raise ValueError("素材编号无效")
     if (folder / name).is_dir():
-        return sk.Image.open(
-            str(folder / name / f"{1 + int(t * 24) % clipsize(name):03d}.jpg")
-        )
+        count = clipsize(name)
+        if not count:
+            raise ValueError("素材中没有可用视频帧。")
+        # Frame directories contain pictures only. Never wrap a short take.
+        number = min(count, 1 + int(max(0, t) * 24 + 1e-7))
+        return sk.Image.open(str(folder / name / f"{number:03d}.jpg"))
     return get(name)
 
 

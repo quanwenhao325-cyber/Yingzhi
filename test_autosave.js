@@ -236,3 +236,11 @@ test('每句只核对所引原文，摘要、陈旧引文和虚构摘句不会�
     context.confirm = () => false
     assert.equal(vm.runInContext('d = draft; confirmSources()', context), false)
 })
+
+test('当前镜的视频提示词带旁白、运镜、画幅和实际切点时长', () => {
+    const prompt = vm.runInContext('videoPrompt', loadEditor().context)
+    const p = { topic:'月相', ratio:'9:16', cuts:[0, 4, 9.25], scenes:[{text:'开头'}, {title:'月面', text:'月亮被照亮的部分。'}] }
+    const out = prompt(p, 1)
+    for (const phrase of ['月面', '运镜', '时长', '5.3 秒', '9:16']) assert.ok(out.includes(phrase))
+    assert.ok(!out.includes('开头'))
+})

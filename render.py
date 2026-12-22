@@ -97,7 +97,7 @@ def generate(d, output, progress=lambda *_: None):
                 caption if a - 0.01 <= t <= b else "",
                 level=level,
                 breaks=changes[i],
-                media=media.frame(d["scenes"][i].get("asset"), p * n / FPS),
+                media=media.frame(d["scenes"][i].get("asset"), (frame - cuts[i]) / FPS),
             )
             return np.ascontiguousarray(
                 im.toarray(colorType=sk.ColorType.kRGB_888x_ColorType)[:, :, :3]

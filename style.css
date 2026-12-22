@@ -1262,3 +1262,5 @@ body>#chat {
 .fact.pending {background:#fff8d9; border-color:#efd38a; color:#805008}
 .readshot .fact {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:760px) {.readshot .fact {display:block}}
+
+.shotActions {flex-wrap:wrap;margin:12px 0}

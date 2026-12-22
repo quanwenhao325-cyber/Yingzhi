@@ -52,3 +52,86 @@ class Sources(unittest.TestCase):
         self.assertEqual(research.proof_for(scene, sources, [1]), [row])
         sources[0]["original"] = ""
         self.assertEqual(research.proof_for(scene, sources, [1]), [])
+
+
+class Footage(unittest.TestCase):
+    def test_real_mp4_is_silent_truncated_or_frozen(self):
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+
+        import imageio_ffmpeg
+        import media
+        import numpy as np
+        import photos
+        import render
+
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+
+        def run(*args):
+            return subprocess.check_output([ff, "-v", "error", *args], timeout=35)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(media, "folder", Path(tmp)),
+        ):
+            scenes = []
+            for seconds in (16, 1):
+                file = Path(tmp) / f"{seconds}.mp4"
+                run(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=red:s=96x64:r=24",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=1000",
+                    "-vf",
+                    "drawbox=c=blue:t=fill:enable='gte(t,0.5)'",
+                    "-t",
+                    str(seconds),
+                    "-c:v",
+                    "libx264",
+                    "-c:a",
+                    "aac",
+                    str(file),
+                )
+                asset = media.video(file.read_bytes())
+                self.assertEqual(media.clipsize(asset), seconds * 24)
+                self.assertEqual(
+                    {p.suffix for p in (Path(tmp) / asset).iterdir()}, {".jpg"}
+                )
+                scenes.append(dict(asset=asset, title="原片", text="原片测试。"))
+            doc = dict(
+                kind="notes",
+                topic="猫",
+                speaker="mute",
+                music=False,
+                width=1280,
+                scenes=scenes,
+            )
+            self.assertEqual(photos.assign(doc, online=True), {})
+            target = Path(tmp) / "out.mp4"
+            cuts = render.generate(doc, target)
+            self.assertEqual(cuts, [0, 2.25, 4.5])
+            audio = run("-i", str(target), "-f", "s16le", "-")
+            self.assertFalse(np.frombuffer(audio, dtype="<i2").any())
+            # Second clip starts with red. At 1.1s it must still be blue, not looping red.
+            for time, is_red in [(2.35, True), (3.35, False), (4.42, False)]:
+                frame = run(
+                    "-ss",
+                    str(time),
+                    "-i",
+                    str(target),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=1:1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                )
+                self.assertEqual(frame[0] > frame[2], is_red)

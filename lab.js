@@ -1009,6 +1009,34 @@ handle('mute', () => {
     icon($('mute').firstChild, movie.muted ? 'silent' : 'volume')
 })
 handle('full', () => document.fullscreenElement ? document.exitFullscreen() : $('player').requestFullscreen())
+function shotSeconds(project, i) {
+    const scene = project.scenes[i]
+    if (project.cuts?.[i + 1] > project.cuts?.[i]) return project.cuts[i + 1] - project.cuts[i]
+    const text = project.speaker === 'english' ? scene.en || scene.text : scene.text
+    return Math.max(2.25, text.length / 4.4 / (project.speed || 1) + (i ? .49 : .63)) + Number(scene.hold || 0)
+}
+
+function videoPrompt(project, i) {
+    const scene = project.scenes[i]
+    const motion = ['从环境全景缓慢推近主体，最后定格关键细节', '中景平稳横移，跟随主体变化',
+        '从局部特写缓慢拉远，交代主体与环境的关系'][i % 3]
+    return [
+        '画面：' + project.topic + '，' + scene.title + '。' + scene.text,
+        '运镜：' + motion + '，一个连续镜头，运动自然。',
+        '时长：' + (project.cuts ? '' : '约') + shotSeconds(project, i).toFixed(1) + ' 秒。',
+        '画幅：' + project.ratio + '。高清科普纪录片，保持真实比例，不加文字、水印、配音或音乐。'
+    ].join('\n')
+}
+
+handle('prompt', async () => {
+    const prompt = videoPrompt(d, at)
+    try {
+        await navigator.clipboard.writeText(prompt)
+        notify('已复制第 ' + (at + 1) + ' 镜提示词，可粘贴到即梦。')
+    } catch {
+        window.prompt('请手动复制视频提示词', prompt)
+    }
+})
 handle('own', () => $('assetFile').click())
 
 function applyAsset(scene, id, credit) {
@@ -1426,6 +1454,7 @@ handle('audition', async () => {
 
 function showRoll(s) {
     $('photoQuery').value = s.photoQuery || d.sources[0]?.english || d.topic
+    $('own').lastChild.textContent = s.asset ? '替换已上传素材' : '上传图片或 MP4'
     $('fitWrap').hidden = !config.version || !s.asset
     $('fit').checked = !!s.fit
     $('credit').innerHTML = s.credit ? link(s.credit.url, s.credit.title) + ' · ' + esc(s.credit.license) : s.asset ? '正在使用本地素材' : ''
@@ -1497,6 +1526,7 @@ $('fit').onchange = () => {
 async function photoMatch(one) {
     const keyword = one ? $('photoQuery').value.trim() : ''
     if (one && !keyword) throw Error('请输入照片关键词，建议用英文名词。')
+    if (one && d.scenes[at].asset && !confirm('换图将替换本镜已上传的素材，确定继续吗？')) return
     const b = one ? $('findPhoto') : $('autoFill'),
         text = b.textContent,
         doc = d
@@ -1514,8 +1544,10 @@ async function photoMatch(one) {
         })
         if (d !== doc) return
         if (!Object.keys(photos).length) throw Error('没有可补的高清照片，已保留原画面。可在单镜输入英文关键词后点「换图」。')
+        const replacements = Object.entries(photos).filter(([i]) => one || !d.scenes[i].asset)
+        if (!replacements.length) return
         drafts.edit(at)
-        for (const [i, items] of Object.entries(photos)) {
+        for (const [i, items] of replacements) {
             const s = d.scenes[i]
             delete s.asset;
             delete s.credit;
@@ -1525,7 +1557,7 @@ async function photoMatch(one) {
         }
         invalidate(true);
         select(at)
-        notify('已为 ' + Object.keys(photos).length + ' 镜匹配照片，点击缩略图查看。')
+        notify('已为 ' + replacements.length + ' 镜匹配照片，点击缩略图查看。')
     } finally {
         lock(false);
         b.textContent = text
