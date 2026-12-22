@@ -539,6 +539,42 @@ dialog {
     margin-bottom: 17px
 }
 
+#saveState {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 5.6em;
+    white-space: nowrap
+}
+
+#saveState::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #b9bed1
+}
+
+#saveState[data-state="保存中"]::before {background: var(--purple)}
+#saveState[data-state="已保存"]::before {background: #15996c}
+#saveState[data-state="保存失败"] {color: #ac372b}
+#saveState[data-state="保存失败"]::before {background: currentColor}
+
+#saveAlert {
+    position: sticky;
+    top: 8px;
+    z-index: 5;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    padding: 10px 14px;
+    color: #98351d;
+    background: #fff5ec;
+    border: 1px solid #f0c8ac;
+    border-radius: 12px
+}
+
+#saveProblem {flex: 1 1 300px}
+
 #name {
     font-size: 22px;
     font-weight: 670;
@@ -1081,6 +1117,10 @@ body>#chat {
     .heading button {
         padding: 8px 10px
     }
+
+    #desk .heading {flex-wrap: wrap}
+    #desk #name {flex-basis: calc(100% - 90px)}
+    #desk #readagain {margin-right: auto}
 
     #name {
         font-size: 16px;

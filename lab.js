@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id)
 const symbols = {
     folder: 'M3 19V5h7l2 3h9v11Z',
     save: 'M4 20V4h12l4 4v12ZM8 20v-7h8v7M8 4v5h7V4',
+    undo: 'M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 5 2l-2 2v1M12 17v.2',
     spark: 'M10 3c0 6 3 9 8 9-5 0-8 3-8 9 0-6-3-9-8-9 5 0 8-3 8-9ZM19 2v6m-3-3h6',
     sliders: 'M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7ZM13 15h4v6h-4Z',
@@ -111,6 +112,120 @@ const action = fn => async e => {
 }
 const handle = (id, fn) => $(id).onclick = action(fn)
 const fill = (e, html) => e.innerHTML = html
+
+// Only project data goes to the existing shelf. Undo snapshots stay in this tab.
+class ProjectDrafts {
+    constructor(onState, storage = () => localStorage, clock = globalThis) {
+        this.onState = onState
+        this.storage = storage
+        this.clock = clock
+        this.histories = new Map()
+        this.dirty = false
+        this.beforeUnload = event => {
+            if (!this.dirty) return
+            event.preventDefault()
+            event.returnValue = true
+        }
+    }
+
+    open(project, saved = false) {
+        if (!this.flush()) return false
+        this.project = project
+        project.id ||= crypto.randomUUID()
+        this.steps = this.histories.get(project.id) || []
+        this.group = null
+        this.onState(saved ? '已保存' : '未保存')
+        return true
+    }
+
+    // Called just before a synchronous edit. Continuous typing is one step.
+    edit(index, group = null) {
+        if (!group || group !== this.group) {
+            this.steps.push({ project: structuredClone(this.project), index })
+            if (this.steps.length > 20) this.steps.shift()
+            this.histories.set(this.project.id, this.steps)
+        }
+        this.group = group
+        this.schedule()
+    }
+
+    schedule() {
+        this.dirty = true
+        this.clock.clearTimeout(this.timer)
+        const project = this.project
+        this.timer = this.clock.setTimeout(() => {
+            if (this.project === project) this.flush()
+        }, 2000)
+        this.onState('保存中')
+    }
+
+    undo() {
+        const step = this.steps.pop()
+        if (!step) return
+        this.project = step.project
+        // Cancel the pending write of the superseded edit, even if storage is full.
+        this.save()
+        return step
+    }
+
+    flush() {
+        return !this.dirty || this.save()
+    }
+
+    shelf() {
+        const items = JSON.parse(this.storage().getItem('yingzhi.shelf') ?? '[]')
+        if (!Array.isArray(items)) throw Error('作品库格式异常')
+        return items
+    }
+
+    save() {
+        this.clock.clearTimeout(this.timer)
+        this.group = null
+        const project = this.project
+        try {
+            const others = this.shelf().filter(item => item.id !== project.id)
+            const item = { ...project, saved: new Date().toLocaleDateString() }
+            this.storage().setItem('yingzhi.shelf', JSON.stringify([item, ...others]))
+        } catch (error) {
+            this.dirty = true
+            this.onState('保存失败', error)
+            return false
+        }
+        this.dirty = false
+        this.onState('已保存')
+        return true
+    }
+}
+
+// Keep only a pointer in this tab. The shelf remains the single saved copy.
+function rememberEditor() {
+    try {
+        sessionStorage.setItem('yingzhi.editor', JSON.stringify({
+            id: drafts.project.id,
+            index: at,
+            open: !$('desk').hidden
+        }))
+    } catch {} // The project is still available in the library.
+}
+
+const drafts = new ProjectDrafts((state, error) => {
+    const label = $('saveState')
+    if (label.textContent !== state) label.textContent = label.dataset.state = state
+    $('undo').disabled = busy || !drafts.steps.length
+    if (drafts.dirty) window.addEventListener('beforeunload', drafts.beforeUnload)
+    else window.removeEventListener('beforeunload', drafts.beforeUnload)
+    // Keep backup available during the next debounce window after a failed save.
+    if (state !== '保存中') $('saveAlert').hidden = !error
+    if (error) {
+        const full = error.name === 'QuotaExceededError' || error.code === 22
+        $('saveProblem').textContent = '保存失败。' + (full ? '浏览器存储已满。' : '无法写入浏览器作品库。') + '改动仍在当前页面，请先导出项目 JSON。'
+    }
+    if (state === '已保存') rememberEditor()
+})
+handle('backup', () => download((d.topic || '映知草稿') + '.json', projectJSON()))
+handle('retrySave', () => {
+    if (drafts.save() && !$('library').hidden) library()
+})
 const voices = {
     warm: '晓晓 · 温柔女声',
     calm: '云扬 · 沉稳男声',
@@ -196,6 +311,7 @@ function show(id) {
         notify('正在处理当前任务，请稍候。');
         return
     }
+    if (id === 'library' || id === 'home') drafts.flush()
     movie.pause();
     $('audio').pause()
     all('.page').forEach(el => el.hidden = el.id !== id)
@@ -211,6 +327,7 @@ function show(id) {
     }
     if (id === 'library') library()
     if (id === 'learn') learn()
+    if (d) rememberEditor()
     window.scrollTo(0, 0)
 }
 all('[data-page],[data-go]').forEach(el => el.onclick = () => {
@@ -282,26 +399,37 @@ function lock(on) {
     busy = on
     all('#home button,#home select,#home textarea,#home input,#desk input:not([type=range]),#desk select,#desk textarea,#desk button:not(#full,#mute,#play),#library button,#learn button,#send,#settings').forEach(el => el.disabled = on)
     $('homeProgress').hidden = !on
+    $('undo').disabled = on || !drafts.steps.length
     if (!on)
         for (const n of ['seek', 'mute', 'play']) $(n).disabled = !d?.movie
 }
 
-function install(doc) {
-    clearTimeout(previewTimer)
-    d = {
+function install(doc, saved = false, index = 0) {
+    const project = {
         ...defaults,
         ...structuredClone(doc)
     }
+    if (!saved) delete project.id
+    if (!drafts.open(project, saved)) return false
+    d = project
     if (d.voice === false) d.speaker = 'mute';
     else if (!doc.speaker && doc.kind === 'flight') d.speaker = 'local'
     delete d.voice
-    at = 0;
-    cueList = []
+    at = d.scenes[index] ? index : 0
     d.sources ??= [];
     d.history ??= []
     d.scenes.forEach((s, i) => {
         if (s.shot === undefined && d.kind !== 'notes') s.shot = i
     })
+    resetProjectView()
+    return true
+}
+
+function resetProjectView() {
+    clearTimeout(previewTimer)
+    clearTimeout(cueTimer)
+    cueSeq++
+    cueList = []
     $('messages').textContent = '';
     $('followup').value = ''
     for (const item of d.history) message(item.q, item.a)
@@ -316,6 +444,7 @@ async function start(instant) {
     }
     if (req.engine === 'deepseek') requireDS()
     if (req.seconds < 15 || req.seconds > 1800) throw Error('在偏好中选择 15 到 1800 秒。')
+    if (!drafts.flush()) return
     lock(true);
     $('homeProgress').lastChild.textContent = req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
     try {
@@ -336,7 +465,8 @@ async function start(instant) {
                 notify('暂时无法配图，已保留讲解和图解。')
             }
         }
-        install(data);
+        if (!install(data)) return
+        drafts.schedule()
         show(instant ? 'desk' : 'read')
     } finally {
         lock(false)
@@ -372,13 +502,15 @@ async function still(el, project, index = 0, large = false, cover = false, rawPh
     }
 }
 
-function card(doc, tag, caption) {
+function card(doc, tag, caption, saved = false) {
     const el = document.createElement('button');
     el.className = 'card'
     fill(el, '<div class="visual"><img alt=""><span class="corner">' + esc(tag) + '</span><span class="playt">' + (doc.movie ? '▶　' + clock(Math.round(doc.cuts.at(-1))) : doc.scenes.length + ' 镜') + '</span></div><div class="desc"><strong>' + esc(doc.topic) + '</strong><small>' + esc(caption) + '</small></div>')
     el.onclick = () => {
-        if (busy) return;
-        install(doc);
+        if (busy || !drafts.flush()) return
+        const latest = saved ? get('shelf', []).find(item => item.id === doc.id) : doc
+        if (!latest) return library()
+        if (!install(latest, saved)) return
         show('desk')
     }
     return el
@@ -462,6 +594,7 @@ handle('send', async () => {
         if (current !== d) return
         const text = a.answer + (a.refs || []).map(n => ' [' + n + ']').join('')
         message(q, text);
+        drafts.edit(at)
         d.history.push({
             q,
             a: text
@@ -560,6 +693,7 @@ function updateThumb(i) {
 
 function move(from, to) {
     if (busy || from === to || to < 0 || to >= d.scenes.length) return
+    drafts.edit(at)
     d.scenes.splice(to, 0, d.scenes.splice(from, 1)[0]);
     at = to
     invalidate();
@@ -641,6 +775,7 @@ function select(i) {
 }
 for (const id of opts) $(id).onchange = () => {
     const el = $(id)
+    drafts.edit(at)
     d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed', 'musicLevel'].includes(id) ? Number(el.value) : el.value
     if (id === 'bilingual' && d.bilingual) {
         d.captions = true;
@@ -658,6 +793,7 @@ for (const [id, field] of Object.entries({
         role: 'role'
     })) {
     $(id).oninput = e => {
+        drafts.edit(at, e.target.tagName === 'SELECT' ? null : id + '/' + at)
         let val = e.target.value
         if (id === 'script' && d.scenes[at].refs?.length) {
             d.scenes[at].edited = true;
@@ -668,6 +804,7 @@ for (const [id, field] of Object.entries({
     }
 }
 $('name').oninput = e => {
+    drafts.edit(at, 'name')
     d.topic = e.target.value;
     invalidate(true)
 }
@@ -676,6 +813,7 @@ handle('next', () => move(at, at + 1))
 handle('remove', () => {
     if (d.scenes.length === 1) throw Error('至少保留一镜。');
     if (!confirm('删除当前分镜？')) return;
+    drafts.edit(at)
     d.scenes.splice(at, 1);
     at = Math.min(at, d.scenes.length - 1);
     invalidate();
@@ -683,6 +821,7 @@ handle('remove', () => {
 })
 handle('add', () => {
     if (d.scenes.length >= 180) throw Error('每部作品最多 180 镜。')
+    drafts.edit(at)
     d.scenes.splice(++at, 0, {
         title: '新知识点',
         text: '请填入要讲解的内容。',
@@ -726,6 +865,7 @@ handle('translate', async () => {
     try {
         const a = await assist('translate');
         if (d !== cur) return
+        drafts.edit(at)
         d.scenes.forEach((s, i) => s.en = a.translations[i]);
         invalidate(true);
         notify('翻译已完成，请核对英文。')
@@ -761,9 +901,9 @@ async function render() {
                 d.movie = j.id;
                 d.cuts = r.cuts;
                 at = 0;
-                save(false);
+                const saved = drafts.save()
                 editor();
-                notify('成片已保存到作品库，可以播放或导出。');
+                if (saved) notify('成片已保存到作品库，可以播放或导出。');
                 break
             }
             await new Promise(ok => setTimeout(ok, 650))
@@ -815,6 +955,7 @@ handle('own', () => $('assetFile').click())
 
 function applyAsset(scene, id, credit) {
     if (!d.scenes.includes(scene)) return
+    drafts.edit(d.scenes.indexOf(scene))
     delete scene.photos;
     scene.diagramOnly = !id;
     scene.asset = id;
@@ -881,16 +1022,34 @@ handle('paint', async () => {
 })
 
 
-function save(loud = true) {
-    validate()
-    d.id = d.id || crypto.randomUUID()
-    const saved = get('shelf', []).filter(x => x.id !== d.id)
-    if (store('shelf', [{
-            ...d,
-            saved: new Date().toLocaleDateString()
-        }, ...saved]) && loud) notify('已保存到当前浏览器的作品库。')
-}
-handle('save', () => save())
+handle('save', () => {
+    if (drafts.save()) notify('已保存到当前浏览器的作品库。')
+})
+handle('undo', () => {
+    if (busy) return
+    const step = drafts.undo()
+    if (!step) return
+    d = step.project
+    at = step.index
+    resetProjectView()
+    editor()
+    rememberEditor()
+})
+$('desk').addEventListener('focusout', () => drafts.group = null)
+$('desk').addEventListener('beforeinput', event => {
+    const field = event.target
+    if (!event.isComposing && (event.inputType === 'insertFromPaste' ||
+        field.selectionStart !== field.selectionEnd)) drafts.group = null
+})
+document.addEventListener('keydown', event => {
+    if ($('desk').hidden || busy || event.isComposing || event.defaultPrevented ||
+        !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+        event.key.toLowerCase() !== 'z' || document.querySelector('dialog[open]')) return
+    // Leave native undo available in the search and chat inputs.
+    if (['followup', 'photoQuery', 'keyword'].includes(event.target.id)) return
+    event.preventDefault()
+    $('undo').click()
+})
 
 function library() {
     const shelf = $('shelf'),
@@ -903,7 +1062,7 @@ function library() {
     shelf.className = 'cards'
     for (let item of saved) {
         const wrap = document.createElement('div'),
-            b = card(item, item.movie ? '成片' : '草稿', item.saved + ' · ' + item.ratio)
+            b = card(item, item.movie ? '成片' : '草稿', item.saved + ' · ' + item.ratio, true)
         b.style.width = '100%';
         wrap.append(b);
         shelf.append(wrap);
@@ -912,12 +1071,15 @@ function library() {
         remove.textContent = '移出作品库';
         remove.className = 'muted';
         wrap.append(remove)
-        remove.onclick = () => {
+        remove.onclick = action(() => {
             if (confirm('从当前浏览器移除这个项目？本机视频文件仍然保留。')) {
-                store('shelf', saved.filter(x => x.id !== item.id));
+                if (d.id === item.id && !drafts.flush()) return
+                if (!store('shelf', drafts.shelf().filter(x => x.id !== item.id))) return
+                drafts.histories.delete(item.id)
+                if (d.id === item.id) install(d)
                 library()
             }
-        }
+        })
     }
 }
 handle('open', () => $('jsonFile').click())
@@ -940,9 +1102,12 @@ $('jsonFile').onchange = action(async e => {
             }
             delete s.credit
         }
-    install(p);
-    show('desk')
+    if (install(p)) show('desk')
 })
+
+function projectJSON() {
+    return new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })
+}
 
 function download(name, blob) {
     const a = document.createElement('a');
@@ -992,7 +1157,7 @@ handle('export', () => {
                 project: d,
                 index: at
             })],
-            ['json', '可编辑项目', () => new Blob([JSON.stringify(d, null, 2)])],
+            ['json', '可编辑项目', projectJSON],
             ['txt', '讲稿与引用', () => new Blob([d.topic + '\n\n' + d.scenes.map(s => s.title + '\n' + s.text + (s.refs || []).map(n => '[' + n + ']').join('') + '\n' + (s.en || '')).join('\n\n') + '\n\n' + bibliography()])]
         ]) {
         const b = document.createElement('button');
@@ -1119,7 +1284,10 @@ function learn() {
     }))
     fill($('test'), test.map(s => '<details><summary>' + esc(s.q) + '</summary><p class="mini">' + esc(s.a) + '</p></details>').join('') + '<button class="soft" id="quiz">DeepSeek 出题</button>')
     handle('quiz', async () => {
+        const current = d
         const a = await assist('quiz');
+        if (current !== d) return
+        drafts.edit(at)
         d.quiz = a.quiz;
         learn()
     })
@@ -1169,6 +1337,7 @@ $('musicLevel').oninput = e => {
 }
 $('mood').onchange = e => {
     const s = d.scenes[at]
+    drafts.edit(at)
     if (e.target.value === 'auto') delete s.mood
     else s.mood = e.target.value
     invalidate()
@@ -1231,12 +1400,14 @@ function showRoll(s) {
             $('leadPic').disabled = j === 0
             $('leadPic').onclick = () => {
                 if (!j || s !== d.scenes[at]) return
+                drafts.edit(at)
                 s.photos.unshift(...s.photos.splice(j, 1));
                 invalidate(true);
                 select(at)
             }
             $('removePic').onclick = () => {
                 if (s !== d.scenes[at]) return
+                drafts.edit(at)
                 s.photos.splice(j, 1)
                 if (!s.photos.length) {
                     delete s.photos;
@@ -1260,6 +1431,7 @@ function showRoll(s) {
     }
 }
 $('fit').onchange = () => {
+    drafts.edit(at)
     d.scenes[at].fit = $('fit').checked;
     invalidate()
 }
@@ -1283,6 +1455,7 @@ async function photoMatch(one) {
         })
         if (d !== doc) return
         if (!Object.keys(photos).length) throw Error('没有可补的高清照片，已保留原画面。可在单镜输入英文关键词后点「换图」。')
+        drafts.edit(at)
         for (const [i, items] of Object.entries(photos)) {
             const s = d.scenes[i]
             delete s.asset;
@@ -1314,8 +1487,14 @@ async function boot() {
         $('photoPanel').hidden = true
     }
     for (const [id, label] of Object.entries(config.moods || {})) $('mood').add(new Option(label, id))
-    install(config.featured || config.lessons.hole);
-    if (location.hash === '#studio') show('desk')
+    let last
+    try {
+        last = JSON.parse(sessionStorage.getItem('yingzhi.editor'))
+    } catch {}
+    const restored = last?.id && get('shelf', []).find(item => item.id === last.id)
+    if (restored) install(restored, true, last.index)
+    else install(config.featured || config.lessons.hole)
+    if ((restored && last.open) || location.hash === '#studio') show('desk')
     gallery()
 }
 boot().catch(e => notify('启动失败 · ' + e.message))

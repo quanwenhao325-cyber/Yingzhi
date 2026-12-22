@@ -7,6 +7,7 @@
 <button id="settings" aria-label="模型设置"><i data-i="gear"></i><span>模型设置</span><b id="linkDot"></b></button>
 </div></header>
 <main>
+<div id="saveAlert" class="wrap row" hidden role="alert"><span id="saveProblem"></span><button id="backup" class="light">导出项目 JSON</button><button id="retrySave" class="light">重试保存</button></div>
 <div id="legacy" class="wrap mini" hidden>当前仍是旧服务。如需高清配图和随镜配乐，请打开新版映知。原作品库保留在当前浏览器。</div>
 <div id="home" class="page wrap">
 <section class="hero">
@@ -38,7 +39,12 @@
 <div class="reading"><div class="paper" id="answer"></div><aside><div class="paper"><h3>资料与出处</h3><div id="citations"></div></div><div class="paper" id="chatPlace"></div></aside></div>
 </div>
 <div id="desk" hidden class="page wrap">
-<div class="row heading"><input id="name" aria-label="作品名" maxlength="100"><button class="light" id="readagain" title="讲解与来源"><i data-i="book"></i><span>讲解与来源</span></button><button id="save" class="light"><i data-i="save"></i>保存</button><button class="primary" id="export"><i data-i="down"></i>导出</button></div>
+<div class="row heading">
+<input id="name" aria-label="作品名" maxlength="100">
+<small id="saveState" role="status" aria-live="polite"></small>
+<button class="light" id="readagain" title="讲解与来源"><i data-i="book"></i><span>讲解与来源</span></button>
+<button id="undo" class="light" title="撤销上一步（⌘Z / Ctrl+Z）" aria-keyshortcuts="Meta+z Control+z" disabled><i data-i="undo"></i>撤销</button>
+<button id="save" class="light"><i data-i="save"></i>保存</button><button class="primary" id="export"><i data-i="down"></i>导出</button></div>
 <div class="workspace">
 <div class="view">
 <div class="player" id="player"><div class="stage"><img id="still" alt="当前分镜"><video playsinline id="movie" preload="metadata" hidden></video><b id="badge">静帧</b></div>
