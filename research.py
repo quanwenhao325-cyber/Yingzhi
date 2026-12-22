@@ -165,6 +165,7 @@ def wiki(q, lang):
                 title=name,
                 url=row["fullurl"],
                 text=cn.convert(text),
+                original=text,
                 via="维基百科 · " + lang,
                 english=(row.get("langlinks") or [{}])[0].get("*", ""),
             )
@@ -183,11 +184,13 @@ def papers(q):
         out = []
         for a in r.json()["message"]["items"]:
             if a.get("title") and a.get("abstract"):
+                abstract = html.unescape(re.sub("<[^>]*>", "", a["abstract"]))[:1450]
                 out.append(
                     dict(
                         title=a["title"][0][:160],
                         url=safe_url(a["URL"]),
-                        text=html.unescape(re.sub("<[^>]*>", "", a["abstract"]))[:1450],
+                        text=abstract,
+                        original=abstract,
                         via="Crossref · 论文摘要",
                     )
                 )
@@ -289,7 +292,8 @@ def cloud_search(q, scope):
             out.append(
                 dict(
                     title=str(r.get("title") or host)[:140],
-                    text=text[:1650],
+                    text=(r.get("content") or text)[:1650],
+                    original=(r.get("content") or "")[:1650],
                     url=url,
                     via=host,
                 )
@@ -313,7 +317,7 @@ def refs(nums, sources):
 
 def citation_context(sources):
     return [
-        dict(id=i + 1, name=s["title"], text=s["text"][:1800])
+        dict(id=i + 1, name=s["title"], text=(s.get("original") or s["text"])[:1800])
         for i, s in enumerate(sources[:10])
     ]
 
@@ -435,6 +439,28 @@ def source_plan(data):
     return check(plan)
 
 
+def proof_for(scene, sources, allowed):
+    """Keep only verbatim evidence tied to this narration and cited source."""
+    proof = []
+    rows = scene.get("evidence")
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        n = row.get("source")
+        sentence, quote = row.get("sentence"), row.get("quote")
+        if type(n) is not int or n not in allowed:
+            continue
+        source = sources[n - 1]
+        original = source.get("original", "" if source.get("url") else source.get("text"))
+        if (
+            isinstance(sentence, str) and sentence and sentence in scene["text"]
+            and isinstance(quote, str) and 4 <= len(quote.strip()) <= 240
+            and isinstance(original, str) and quote in original
+        ):
+            proof.append(dict(sentence=sentence, source=n, quote=quote))
+    return proof
+
+
 def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
     count = max(3, round(seconds / 13))
     scenes = []
@@ -443,8 +469,8 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
     for step in range(total):
         target = round(count * (step + 1) / total) - round(count * step / total)
         prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。只输出如下 JSON，字段齐全：
-{"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
-每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
+{"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"evidence":[{"sentence":"完整旁白句，含句末标点。","source":1,"quote":"材料中的一段连续原文"}],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
+每句事实给一条 evidence，sentence 必须与 text 中对应的完整一句逐字相同，source 属于 refs，quote 是原文中连续的 4–120 字，不可拼接、翻译或改写。无原文留空。每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
         result = ai(
             prompt,
             dict(
@@ -476,6 +502,7 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
                     title=str(s["title"])[:24],
                     text=str(s["text"]),
                     refs=r,
+                    evidence=proof_for(s, sources, r),
                     en=str(s.get("en", ""))[:400],
                     role="ask" if s.get("role") == "ask" else "answer",
                     photoQuery=" ".join(

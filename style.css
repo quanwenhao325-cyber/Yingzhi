@@ -1252,3 +1252,13 @@ body>#chat {
 #advanced {border-top:1px solid var(--line); margin-top:14px}
 #advanced summary {cursor:pointer; font-weight:600; padding:12px 0}
 #advanced .toggle {margin:8px 0}
+
+#sceneSource {width:100%;max-width:100%; overflow-wrap:anywhere}
+.fact {text-align:left; margin:10px 0; padding:12px; border:1px solid var(--line); border-radius:6px; line-height:1.65; background:#f7faf9}
+.fact p {margin:0 0 6px; font-size:15px; color:var(--ink)}
+.fact q {color:#52615f}
+.fact small {display:block; margin-top:4px}
+.fact summary {cursor:pointer; color:var(--purple)}
+.fact.pending {background:#fff8d9; border-color:#efd38a; color:#805008}
+.readshot .fact {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:760px) {.readshot .fact {display:block}}

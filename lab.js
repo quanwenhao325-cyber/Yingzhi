@@ -554,14 +554,68 @@ handle('swap', () => {
     gallery()
 })
 
-function drawReading() {
-    fill($('answer'), '<small>' + esc(d.mode || '内置讲解') + ' · ' + d.scenes.length + ' 个分镜</small><h2>' + esc(d.topic) + '</h2>' + (d.summary ? '<p class="abstract">' + esc(d.summary) + '</p>' : '') + '<p class="mini">' + esc(d.caveat || '请在发布前核对事实和授权。') + '</p>' + d.scenes.map((s, j) => '<div class="readshot"><b>' + pad(j + 1) + '　' + esc(s.title) + '</b><p>' + esc(s.text) + '</p>' + refLinks(s) + '</div>').join(''))
-    const used = new Set(d.scenes.flatMap(s => s.refs || []))
-    fill($('citations'), d.sources.map((v, i) => '<div class="src"><small>' + (used.has(i + 1) ? '讲稿引用' : '候选资料') + ' · ' + esc(v.via || '原文') + '</small><br>' + link(v.url, '[' + (i + 1) + '] ' + v.title) + '<details><summary>查看摘录</summary><p>' + esc(v.text) + '</p></details></div>').join('') || '<p class="mini">内置手写分镜，无联网引用。</p>')
+function sourceOriginal(source) {
+    // Earlier online projects may have saved a search summary or translated excerpt.
+    return source.original ?? (source.url ? '' : source.text)
 }
 
-function refLinks(s) {
-    return (s.refs || []).map(n => d.sources[n - 1] ? link(d.sources[n - 1].url, '[' + n + ']') : '').join(' ')
+function sentenceProof(scene, sources) {
+    const refs = (scene.refs || []).filter(n => Number.isInteger(n) && sources[n - 1])
+    const sentences = scene.text.split(/(?<=[。！？!?；][」”』]?)(?=[^。！？!?；」”』])|(?<=\.)\s+|\n+/u)
+    return sentences.map(s => s.trim()).filter(Boolean).map(sentence => {
+        // Never trust a cached verdict from an imported project or a prior edit.
+        for (const n of refs) {
+            const source = sources[n - 1]
+            const original = sourceOriginal(source)
+            if (typeof original !== 'string') continue
+            const row = Array.isArray(scene.evidence) && scene.evidence.find(e =>
+                e?.source === n && e.sentence === sentence && typeof e.quote === 'string' &&
+                e.quote.trim().length >= 4 && e.quote.length <= 240 && original.includes(e.quote))
+            if (row || original.includes(sentence)) {
+                return { sentence, quote: row ? row.quote : sentence, refs: [n] }
+            }
+        }
+        return { sentence, quote: '', refs }
+    })
+}
+
+function proofCards(scene) {
+    return sentenceProof(scene, d.sources).map(({ sentence, quote, refs }) => {
+        const links = refs.map(n => {
+            const v = d.sources[n - 1]
+            const title = '[' + n + '] ' + v.title
+            return v.url ? link(v.url, title) :
+                '<details><summary>' + esc(title) + '</summary>' + esc(v.original ?? v.text) + '</details>'
+        }).join(' ')
+        return '<div class="fact' + (quote ? '' : ' pending') + '"><p>' + esc(sentence) +
+            '</p><div>' + (quote ? '<q>' + esc(quote) + '</q>' : '<strong>待核对 · 未匹配到原文</strong>') +
+            '<small>' + (links || '暂无引用来源') + '</small></div></div>'
+    }).join('')
+}
+
+function confirmSources() {
+    const pending = d.scenes.flatMap((s, i) =>
+        sentenceProof(s, d.sources).filter(row => !row.quote).map(() => i + 1))
+    return !pending.length || confirm('有 ' + pending.length + ' 句未匹配到原文（第 ' +
+        [...new Set(pending)].join('、') + ' 镜）。请确认已自行核对，仍要导出吗？')
+}
+
+function drawReading() {
+    fill($('answer'), '<small>' + esc(d.mode || '内置讲解') + ' · ' + d.scenes.length +
+        ' 个分镜</small><h2>' + esc(d.topic) + '</h2><p class="mini">摘句仅表示与抓取的原文逐字一致，事实是否成立仍需核对。' +
+        esc(d.caveat || '') + '</p>' + d.scenes.map((s, j) =>
+            '<section class="readshot"><div class="row"><b>' + pad(j + 1) + '　' + esc(s.title) +
+            '</b><button class="muted push" data-revise="' + j + '">修改本镜</button></div>' +
+            proofCards(s) + '</section>').join(''))
+    all('[data-revise]').forEach(btn => btn.onclick = () => {
+        at = Number(btn.dataset.revise)
+        show('desk')
+    })
+    fill($('citations'), d.sources.map((v, i) =>
+        '<div class="src"><small>' + esc(v.via || '原文') + '</small><br>' +
+        link(v.url, '[' + (i + 1) + '] ' + v.title) + '<details><summary>' +
+        (sourceOriginal(v) ? '查看原文' : '仅有摘要，未取得原文') + '</summary><p>' +
+        esc(sourceOriginal(v) || v.text || '') + '</p></details></div>').join('') || '<p class="mini">暂无联网引用。</p>')
 }
 
 function message(q, a) {
@@ -762,7 +816,7 @@ function select(i) {
     $('labels').value = (s.labels || []).join('，');
     $('hold').value = s.hold || 0
     $('role').value = s.role || (i % 2 ? 'answer' : 'ask')
-    $('sceneSource').innerHTML = s.refs?.length ? '出处 ' + refLinks(s) : '自定义分镜'
+    $('sceneSource').innerHTML = proofCards(s)
     showRoll(s);
     showCue()
     $('audio').pause();
@@ -803,6 +857,7 @@ for (const [id, field] of Object.entries({
             d.caveat = '旁白已经手动修改，请重新核实出处。'
         }
         d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
+        if (id === 'script') $('sceneSource').innerHTML = proofCards(d.scenes[at])
         invalidate()
     }
 }
@@ -1137,6 +1192,7 @@ function bibliography() {
 }
 handle('export', () => {
     validate();
+    if (!confirmSources()) return
     movie.pause();
     $('audio').pause()
     const el = $('files');

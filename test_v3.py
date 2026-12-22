@@ -34,3 +34,21 @@ class Workbench(unittest.TestCase):
         self.assertIsNotNone(self.page.select_one("#read #edit"))
         self.assertIsNotNone(self.page.select_one("#library #examples"))
         self.assertIsNone(home.select_one("#auto"))
+
+
+class Sources(unittest.TestCase):
+    def test_verbatim_only(self):
+        import research
+
+        sources = [dict(text="简体文字。", original="原始文字不能改寫。")]
+        row = dict(sentence="这是讲稿。", source=1, quote="原始文字")
+        scene = dict(
+            text=row["sentence"],
+            evidence=[row, dict(row, quote="文字不能改写"), dict(row, source=2)],
+        )
+        legacy = dict(text="原始文字", url="https://example.org")
+        self.assertEqual(research.proof_for(scene, [legacy], [1]), [])
+        self.assertEqual(research.proof_for(scene, [dict(legacy, url="")], [1]), [row])
+        self.assertEqual(research.proof_for(scene, sources, [1]), [row])
+        sources[0]["original"] = ""
+        self.assertEqual(research.proof_for(scene, sources, [1]), [])

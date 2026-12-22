@@ -42,6 +42,8 @@ def baike(q):
         dict(
             title=name,
             text=text[:420],
+            # The meta description is useful for discovery, not verbatim evidence.
+            original="\n".join(p.get_text().strip() for p in doc.select("article p, main p"))[:1200],
             url=url,
             via="快懂百科",
             english=en.group(1) if en else "",
@@ -70,9 +72,9 @@ def kepu(q):
     _, name, url = max(results, key=lambda x: x[0])
     detail, url = get(url)
     paragraphs = [
-        p.get_text(strip=True)
+        p.get_text().strip()
         for p in detail.select("article p")
-        if len(p.get_text(strip=True)) >= 28
+        if len(p.get_text().strip()) >= 28
     ]
     text = re.sub(r"\[\d+\]", "", " ".join(paragraphs))
     if len(text) < 40 or q[:2] not in text[:500]:
@@ -82,6 +84,7 @@ def kepu(q):
         dict(
             title=name,
             text=text[:600],
+            original="\n".join(paragraphs)[:1200],
             url=url,
             via="科普中国",
             english=en.group(1) if en else "",

@@ -212,3 +212,27 @@ test('编辑器写满后显示导出入口，备份含未落盘的旁白，重�
     assert.equal(listeners.has('beforeunload'), false)
     assert.equal(JSON.parse(storage.value)[0].scenes[0].text, '待备份')
 })
+
+test('每句只核对所引原文，摘要、陈旧引文和虚构摘句不会通过', () => {
+    const { context } = loadEditor()
+    const proof = vm.runInContext('sentenceProof', context)
+    const sources = [{ text: '搜索摘要。', original: '这是完整原文。太阳发光。' }]
+    const scene = { text: '太阳发光。讲解第二句！搜索摘要。', refs: [1], evidence: [
+        { sentence: '讲解第二句！', source: 1, quote: '这是完整原文。' },
+        { sentence: '搜索摘要。', source: 1, quote: '这是错误原文。' }
+    ] }
+    assert.deepEqual(Array.from(proof(scene, sources), r => r.quote), ['太阳发光。', '这是完整原文。', ''])
+    const old = { text: '“太阳发光。”月球反射阳光。', refs: [1] }
+    const summary = { url: 'https://example.org/', text: old.text }
+    assert.deepEqual(Array.from(proof(old, [summary]), r => r.quote), ['', ''])
+    assert.deepEqual(Array.from(proof(old, [{ ...summary, url: '' }]), r => r.quote),
+        ['“太阳发光。”', '月球反射阳光。'])
+    scene.text = '手动修改后的新句子。'
+    assert.equal(proof(scene, sources)[0].quote, '')
+    scene.text = '太阳发光。'
+    scene.refs = [42]
+    assert.equal(proof(scene, sources)[0].quote, '')
+    context.draft = { scenes: [scene], sources }
+    context.confirm = () => false
+    assert.equal(vm.runInContext('d = draft; confirmSources()', context), false)
+})
