@@ -46,11 +46,12 @@ async def online(voice, text, rate):
     return bytes(audio), marks
 
 
-def decode(raw, speed=1.0):
+def decode(raw, speed=1.0, *, pcm=False):
     cmd = [
         imageio_ffmpeg.get_ffmpeg_exe(),
         "-v",
         "error",
+        *(["-f", "f32le", "-ac", "1", "-ar", str(SR)] if pcm else []),
         "-i",
         "pipe:0",
         "-ac",
@@ -69,16 +70,38 @@ def decode(raw, speed=1.0):
     )
 
 
-@lru_cache(maxsize=24)
 def natural(voice, text, speed):
     # Preview and export both arrive here after resolving the speaker and language.
-    if voice not in ONLINE and voice not in ("stella", "tide"):
+    if voice in ONLINE:
+        return _cached_take(voice, text, float(speed))
+    if voice not in ("stella", "tide"):
         raise ValueError("请选择可用音色。")
+    # DeepSeek always returns the original take. Apply tempo outside both caches.
+    audio, marks = _cached_take(voice, text)
+    if speed != 1:
+        audio = decode(audio.astype("<f4", copy=False).tobytes(), speed, pcm=True)
+    return audio, marks
+
+
+@lru_cache(maxsize=24)
+def _cached_take(voice, text, server_speed=None):
+    identity = (SR, voice, ONLINE.get(voice), text)
+    if server_speed is None:
+        # Only the old 1.0x entry is safe to reuse as a DeepSeek original.
+        return speech_cache.get_or_create(
+            media.folder / "tts",
+            identity,
+            lambda: _synthesize(voice, text, 1.0),
+            legacy_identity=(*identity, 1.0),
+        )
     return speech_cache.get_or_create(
         media.folder / "tts",
-        (SR, voice, ONLINE.get(voice), text, float(speed)),
-        lambda: _synthesize(voice, text, speed),
+        (*identity, server_speed),
+        lambda: _synthesize(voice, text, server_speed),
     )
+
+
+natural.cache_clear = _cached_take.cache_clear
 
 
 def _synthesize(voice, text, speed):
@@ -100,7 +123,7 @@ def _synthesize(voice, text, speed):
         raw = research.request(
             "v1/tools/tts", dict(text=text, voice_id=voice, format="wav")
         )
-        a = decode(raw, speed)
+        a = decode(raw)
         marks = []
     if not len(a) or not np.isfinite(a).all() or np.max(np.abs(a)) < 0.002:
         raise ValueError("配音为空，请调整文本。")

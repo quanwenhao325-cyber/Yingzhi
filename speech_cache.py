@@ -60,17 +60,31 @@ def _write(path, audio, marks):
         partial.replace(path)
 
 
-def get_or_create(folder, identity, synthesize):
+def _digest(identity):
     encoded = json.dumps(
         ["tts-v1", *identity], ensure_ascii=False, separators=(",", ":")
     )
-    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def get_or_create(folder, identity, synthesize, *, legacy_identity=None):
+    digest = _digest(identity)
     path = folder / (digest + ".zip")
     with _locks[int(digest[:2], 16) % len(_locks)]:
-        try:
-            return _read(path)
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile, RuntimeError):
-            pass  # missing or damaged take
+        candidates = [path]
+        if legacy_identity is not None:
+            candidates.append(folder / (_digest(legacy_identity) + ".zip"))
+        for candidate in candidates:
+            try:
+                take = _read(candidate)
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, RuntimeError):
+                continue  # missing or damaged take
+            if candidate != path:
+                try:
+                    candidate.replace(path)
+                except OSError:
+                    pass  # A read-only legacy cache is still usable.
+            return take
         audio, marks = synthesize()
         if audio.nbytes <= _MAX_PCM:
             try:
