@@ -3,7 +3,7 @@
 <body>
 <header><div class="bar wrap">
 <button id="logo"><svg viewBox="0 0 44 44" width="36" height="36"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#9593ff"/><stop offset="1" stop-color="#4c34d9"/></linearGradient></defs><rect x="1" y="1" width="42" height="42" rx="13" fill="url(#g)"/><path d="M12 11L22 17L12 23ZM12 26L21 21L12 34ZM21 9L36 21L21 34L26 21Z" fill="#fff"/></svg>映知</button>
-<nav><button data-page="home" class="active">探索</button><button data-page="desk">工作室</button><button data-page="library">作品库</button><button data-page="learn">学习</button></nav>
+<nav><button data-page="home" class="active">创作</button><button data-page="desk">工作室</button><button data-page="library">作品库</button></nav>
 <button id="settings" aria-label="模型设置"><i data-i="gear"></i><span>模型设置</span><b id="linkDot"></b></button>
 </div></header>
 <main>
@@ -17,7 +17,7 @@
 <div class="composer">
 <textarea id="question" rows="2" maxlength="120" placeholder="比如，为什么会有极光？" aria-label="你的科学问题"></textarea>
 <div id="inputExtra" hidden><textarea id="note" rows="4" maxlength="30000" placeholder="在这里粘贴笔记，或导入文字版 PDF、TXT、MD"></textarea><div class="row"><button class="light" id="pick"><i data-i="upload"></i>选择文件</button><small id="fileInfo">最多 12 MB</small><button id="clearNote">移除</button></div></div>
-<div class="row tools"><button id="attach" title="添加资料" aria-label="添加资料"><i data-i="clip"></i></button><button id="mic" title="语音输入" aria-label="语音输入"><i data-i="mic"></i></button><label class="pill"><i data-i="globe"></i><select id="engine" aria-label="资料来源"><option value="public">公开资料</option><option value="deepseek">DeepSeek 全网</option><option value="local">本地资料</option></select></label><select class="pill" id="scope" aria-label="搜索范围"><option value="global">中英检索</option><option value="zh">中文优先</option><option value="deep">深度研究</option></select><button id="prefs" class="push"><i data-i="sliders"></i>偏好</button></div>
+<div class="row tools"><button id="attach" title="添加资料" aria-label="添加资料"><i data-i="clip"></i></button><button hidden id="mic" title="语音输入" aria-label="语音输入"><i data-i="mic"></i></button><label class="pill"><i data-i="globe"></i><select id="engine" aria-label="资料来源"><option value="public">公开资料</option><option value="deepseek">DeepSeek 全网</option><option value="local">本地资料</option></select></label><select class="pill" id="scope" aria-label="搜索范围"><option value="global">中英检索</option><option value="zh">中文优先</option><option value="deep">深度研究</option></select><button id="prefs" class="push"><i data-i="sliders"></i>偏好</button></div>
 </div>
 <div id="prefPane" class="paper" hidden>
 <div class="grid"><label>讲解层次<select id="level"><option>通俗易懂</option><option>儿童启蒙</option><option>进阶学习</option><option>专业深入</option><option>AI 自适应</option></select></label>
@@ -35,8 +35,8 @@
 <div class="cards" id="examples"></div>
 </section></div>
 <div id="read" hidden class="page wrap">
-<div class="row heading"><button class="light" data-go="home"><i data-i="back"></i>返回探索</button><button class="primary push" id="edit">进入工作室 <i data-i="next"></i></button></div>
-<div class="reading"><div class="paper" id="answer"></div><aside><div class="paper"><h3>资料与出处</h3><div id="citations"></div></div><div class="paper" id="chatPlace"></div></aside></div>
+<div class="row heading"><button class="light" data-go="home"><i data-i="back"></i>返回创作</button><button class="primary push" id="edit">进入工作室 <i data-i="next"></i></button></div>
+<div class="reading"><div class="paper" id="answer"></div><aside><div class="paper"><h3>资料与出处</h3><div id="citations"></div></div><div class="paper" hidden id="chatPlace"></div></aside></div>
 </div>
 <div id="desk" hidden class="page wrap">
 <div class="row heading">
@@ -54,7 +54,7 @@
 <div class="row"><b id="number"></b><input id="sceneTitle" maxlength="24" aria-label="分镜标题"><button id="remove" aria-label="删除此镜"><i data-i="trash"></i></button></div>
 <textarea id="script" rows="3" maxlength="220" placeholder="输入中文旁白" aria-label="旁白"></textarea>
 <textarea id="translation" rows="2" maxlength="400" placeholder="英文译文，可自行填写" aria-label="英文译文" hidden></textarea>
-<div class="row foot"><div id="sceneSource"></div><button class="light push" id="ask"><i data-i="chat"></i>暂停追问</button></div>
+<div class="row foot"><div id="sceneSource"></div><button class="light push" hidden id="ask"><i data-i="chat"></i>暂停追问</button></div>
 </section></div>
 <aside id="side"><section class="paper">
 <div class="tabs"><button class="on" data-tab="voices">声音</button><button data-tab="visuals">画面</button><button data-tab="assets">素材</button></div>
@@ -65,9 +65,10 @@
 <button class="soft wide" id="listen"><i data-i="head"></i>试听当前镜头</button><audio id="audio" hidden controls></audio>
 <p class="mini" id="voiceTip"></p>
 <label class="toggle">画面字幕<input id="captions" type="checkbox" checked></label>
+<label class="toggle">背景音乐<input id="music" type="checkbox"></label>
+<details id="advanced"><summary>高级设置</summary>
 <label class="toggle">双语字幕<input id="bilingual" type="checkbox"></label>
 <button id="translate" class="soft wide" hidden>DeepSeek 翻译全部旁白</button>
-<label class="toggle">背景音乐<input id="music" type="checkbox"></label>
 <div id="scorePanel" class="score-panel">
 <div class="row"><strong>随镜配乐</strong><button class="muted push" id="audition"><i data-i="head"></i>试听配乐</button></div>
 <div id="cueStrip" aria-label="逐镜配乐"></div>
@@ -75,6 +76,7 @@
 <label class="row balance">音乐音量<input id="musicLevel" type="range" min="0" max="180" step="5" value="100"><span id="mixLevel"></span></label>
 <small>随旁白自动降低音量</small></div>
 <label class="toggle">转场提示音<input id="chime" type="checkbox"></label>
+</details>
 </div>
 <div id="visuals" class="panel" hidden>
 <label>画面风格<select id="style"><option value="auto">智能匹配</option><option value="blue">科学蓝图</option><option value="clean">极简深色</option><option value="chalk">黑板课堂</option><option value="flat">扁平插画</option><option value="3d">立体轨道</option><option value="cinema">电影暗调</option></select></label>
@@ -108,8 +110,8 @@
 <div class="wrap page" id="library" hidden><div class="row heading"><h2>我的作品</h2><button id="open" class="light push"><i data-i="upload"></i>打开项目</button><button class="primary" data-go="home">＋ 新创作</button></div><div id="shelf"></div></div>
 <div class="wrap page" id="learn" hidden><h2>学习空间</h2><div id="stats"></div><div class="reading"><div><section class="paper"><h3>知识地图</h3><div id="map"></div></section><section class="paper"><h3>系列课程</h3><div class="row"><input id="courseName" placeholder="想系统学习的主题"><button id="course" class="soft">规划六节课</button></div><div id="lessons"></div></section></div><aside><section class="paper"><h3>今日推荐</h3><div id="rec"></div></section><section class="paper"><h3>自测与复习</h3><div id="test"></div></section></aside></div></div>
 </main>
-<dialog id="config"><h2>模型设置</h2><p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label><label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini" id="usage"></p><p class="mini">联网写稿、翻译、追问、课程和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p><button class="soft wide" data-close>完成</button></dialog>
+<dialog id="config"><h2>模型设置</h2><p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label><label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini" id="usage"></p><p class="mini">联网写稿、翻译和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p><button class="soft wide" data-close>完成</button></dialog>
 <dialog id="downloads"><h2>导出与发布</h2><div class="grid" id="files"></div><p class="mini">MP4、音频和字幕需要先合成。项目 JSON 不包含本地素材和密钥。</p><label>发布平台<select id="platform"><option>哔哩哔哩</option><option>抖音</option><option>小红书</option></select></label><textarea id="copy" rows="5"></textarea><div class="row"><button id="write" class="light">DeepSeek 润色</button><button id="copyText" class="soft">复制文案</button><button class="primary push" data-close>完成</button></div></dialog>
-<div id="chat"><h3>继续追问</h3><div id="messages"></div><textarea rows="2" id="followup" placeholder="能换个例子解释吗？"></textarea><button class="soft wide" id="send">问 DeepSeek</button></div>
+<div hidden id="chat"><h3>继续追问</h3><div id="messages"></div><textarea rows="2" id="followup" placeholder="能换个例子解释吗？"></textarea><button class="soft wide" id="send">问 DeepSeek</button></div>
 <input type="file" id="docs" accept=".txt,.md,.pdf" hidden><input type="file" id="jsonFile" accept=".json" hidden><input type="file" id="assetFile" accept=".jpg,.jpeg,.png,.mov,.mp4,.webm" hidden>
 <div id="toast" role="status" hidden></div><script src="/lab.js"></script></body></html>

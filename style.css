@@ -1248,3 +1248,7 @@ body>#chat {
 #credit {overflow-wrap:anywhere}
 #photoPanel p+p {margin-top:10px}
 #legacy {padding-top:20px;color:#614205}
+
+#advanced {border-top:1px solid var(--line); margin-top:14px}
+#advanced summary {cursor:pointer; font-weight:600; padding:12px 0}
+#advanced .toggle {margin:8px 0}
