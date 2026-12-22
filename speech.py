@@ -262,4 +262,4 @@ def build(d, progress, fps):
             )
         audio.append(sound)
         dur += size
-    return score.mix(d, np.concatenate(audio), cuts, fps), cuts, subs
+    return score.mix(d, np.concatenate(audio), cuts, fps, progress=progress), cuts, subs

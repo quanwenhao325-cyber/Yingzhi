@@ -135,3 +135,81 @@ class Footage(unittest.TestCase):
                     "-",
                 )
                 self.assertEqual(frame[0] > frame[2], is_red)
+
+
+class RenderControl(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from render_jobs import RenderJobs
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.queue = RenderJobs(self.folder)
+        self.project = dict(
+            topic="测试",
+            kind="notes",
+            speaker="mute",
+            width=1280,
+            scenes=[dict(title="甲", text="开头。"), dict(title="乙", text="下一镜。")],
+        )
+
+    def wait_job(self, key):
+        import time
+
+        for _ in range(500):
+            state = self.queue.status(key)
+            if (
+                state.get("cancelled")
+                or "error" in state
+                or state.get("progress") == 100
+            ):
+                return state
+            time.sleep(0.02)
+        self.fail("render job timed out")
+
+    def test_cancel_mid_frame_and_release(self):
+        import threading
+        from unittest.mock import patch
+        import render
+
+        ready, resume = threading.Event(), threading.Event()
+        draw = render.draw
+
+        def pause(*a, **kw):
+            ready.set()
+            self.assertTrue(resume.wait(4))
+            return draw(*a, **kw)
+
+        with patch("render.draw", side_effect=pause):
+            key = self.queue.start(self.project)
+            self.assertTrue(ready.wait(4))
+            self.assertFalse(self.queue.cancel("different"))
+            self.assertTrue(self.queue.cancel(key))
+            resume.set()
+            self.assertTrue(self.wait_job(key)["cancelled"])
+        self.assertFalse(list(self.folder.iterdir()))
+        next_key = self.queue.start(self.project)
+        self.assertEqual(self.wait_job(next_key)["progress"], 100)
+        self.assertFalse(self.queue.cancel(next_key))
+
+    def test_failure_has_precise_scene_and_safe_log(self):
+        import json
+        from unittest.mock import patch
+        import render
+
+        draw = render.draw
+
+        def fail(d, i, *a, **kw):
+            if i == 1:
+                raise ValueError("private exception data")
+            return draw(d, i, *a, **kw)
+
+        with patch("render.draw", side_effect=fail):
+            state = self.wait_job(self.queue.start(self.project))
+        self.assertEqual((state["stage"], state["scene"]), ("绘制动画", 2))
+        log = (self.folder / "render.log").read_text()
+        self.assertEqual(json.loads(log)["scene"], 2)
+        for value in ("private exception data", "下一镜。"):
+            self.assertNotIn(value, log + str(state))
+        self.assertFalse(list(self.folder.glob("*.mp4")))

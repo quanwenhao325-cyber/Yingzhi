@@ -1,17 +1,17 @@
 """Local-only Cinetic Lab server."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os, json, sys, threading, webbrowser, re, io, uuid
+import os, json, sys, webbrowser, re, io
 from urllib.parse import urlsplit
 from story import BOOK, preset, check
-from render import ROOT, generate
+from render import ROOT
+from render_jobs import RenderJobs
 from art import draw, sk
 import research, media, speech, cosmos, score, photos
 import pypdf
 
-jobs = {}
-guard = threading.Lock()
 dest = media.folder
+jobs = RenderJobs(dest)
 
 
 def lessons():
@@ -26,20 +26,6 @@ def lessons():
             movie=k, cuts=json.loads((ROOT / "demo" / (k + ".json")).read_text())
         )
     return result
-
-
-def run(key, project):
-    def report(p, msg):
-        jobs[key] = {"progress": p, "message": msg}
-
-    try:
-        cuts = generate(project, dest / (key + ".mp4"), report)
-        jobs[key] = {"progress": 100, "message": "已生成", "cuts": cuts}
-    except Exception as e:
-        pass
-        jobs[key] = {"error": str(e)[:180] or "生成失败，请检查配置和磁盘空间。"}
-    finally:
-        guard.release()
 
 
 def get_pdf(data):
@@ -129,7 +115,8 @@ class Web(BaseHTTPRequestHandler):
                     dict(
                         lessons=lessons(),
                         moods=score.MOODS,
-                        version="2.1",
+                        version="3.0",
+                        cancelRender=True,
                         featured=json.loads((dest / "featured.json").read_text())
                         if (dest / "featured.json").is_file()
                         else None,
@@ -143,7 +130,7 @@ class Web(BaseHTTPRequestHandler):
             if path == "/status":
                 return self.send(research.status())
             if path.startswith("/job/"):
-                return self.send(jobs.get(path[5:], {"error": "任务已过期"}))
+                return self.send(jobs.status(path[5:]))
             if re.fullmatch(r"/media/(hole|flight|[0-9a-f]{32})\.(mp4|srt|m4a)", path):
                 p = (
                     ROOT / "demo"
@@ -179,6 +166,8 @@ class Web(BaseHTTPRequestHandler):
                         "PDF 无法提取文字，请使用未加密的文字版 PDF 或粘贴原文。"
                     )
             data = json.loads(body)
+            if self.path == "/cancel":
+                return self.send(dict(accepted=jobs.cancel(data.get("id"))))
             if self.path == "/connect":
                 return self.send(research.connect(data))
             if self.path == "/plan":
@@ -277,12 +266,7 @@ class Web(BaseHTTPRequestHandler):
                 )
                 return self.send(bytes(im.encodeToData(sk.kJPEG, 95)), "image/jpeg")
             if self.path == "/render":
-                if not guard.acquire(blocking=False):
-                    raise ValueError("已有任务在渲染，完成后再试。")
-                key = uuid.uuid4().hex
-                jobs[key] = {"progress": 0, "message": "初始化本地引擎"}
-                threading.Thread(target=run, args=(key, d), daemon=True).start()
-                return self.send({"id": key})
+                return self.send({"id": jobs.start(d)})
             self.send_error(404)
         except (BrokenPipeError, ConnectionResetError):
             pass

@@ -431,6 +431,7 @@ function install(doc, saved = false, index = 0) {
 }
 
 function resetProjectView() {
+    $('renderError').hidden = true
     clearTimeout(previewTimer)
     clearTimeout(cueTimer)
     cueSeq++
@@ -935,6 +936,20 @@ handle('translate', async () => {
 function validate() {
     if (!d.topic.trim() || d.scenes.some(s => !s.title.trim() || !s.text.trim())) throw Error('请补全作品名称、分镜标题和旁白。')
 }
+let activeJob = null
+handle('cancelRender', async () => {
+    if (!activeJob) return
+    const id = activeJob
+    $('cancelRender').disabled = true
+    try {
+        const result = await api('cancel', {id})
+        if (activeJob === id && result.accepted) $('cancelRender').textContent = '正在取消…'
+    } catch (err) {
+        if (activeJob === id) $('cancelRender').disabled = false
+        throw err
+    }
+})
+
 async function render() {
     if (busy) return
     validate()
@@ -942,6 +957,7 @@ async function render() {
     lock(true);
     $('audio').pause();
     movie.pause()
+    $('renderError').hidden = true
     $('progress').hidden = false;
     $('progress').firstChild.value = 0;
     $('progress').lastChild.textContent = '准备开始'
@@ -950,8 +966,16 @@ async function render() {
         const j = await api('render', {
             project: d
         })
+        activeJob = j.id
+        $('cancelRender').hidden = !config.cancelRender
+        $('cancelRender').disabled = false
+        $('cancelRender').textContent = '取消渲染'
         while (true) {
             const r = await api('job/' + j.id)
+            if (r.cancelled) {
+                notify('渲染已取消，讲稿和原有成片已保留。')
+                return
+            }
             if (r.error) throw Error(r.error)
             $('progress').firstChild.value = r.progress;
             $('progress').lastChild.textContent = r.message + ' · ' + r.progress + '%'
@@ -966,7 +990,12 @@ async function render() {
             }
             await new Promise(ok => setTimeout(ok, 650))
         }
+    } catch (err) {
+        $('renderError').textContent = err.message
+        $('renderError').hidden = false
     } finally {
+        activeJob = null
+        $('cancelRender').hidden = true
         lock(false);
         $('progress').hidden = true;
         $('render').lastChild.textContent = '生成视频'

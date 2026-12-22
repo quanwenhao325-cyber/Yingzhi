@@ -253,12 +253,14 @@ def phrase(m, count, index=0, last=False):
     )
 
 
-def mix(d, voice, cuts, fps=24):
+def mix(d, voice, cuts, fps=24, progress=None):
     if not d.get("music"):
         return voice
     volume = max(0, min(2, float(d.get("musicLevel", 100)) / 100))
     bed = np.zeros_like(voice)
     for i, sc in enumerate(d["scenes"]):
+        if progress:
+            progress(30, f"混合配乐 · {i + 1}/{len(d['scenes'])}")
         a, b = [round(k * SR / fps) for k in cuts[i : i + 2]]
         m = mood(sc, i, len(d["scenes"]))
         bed[a:b] = phrase(m, b - a, i, i == len(d["scenes"]) - 1)

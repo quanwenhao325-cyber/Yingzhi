@@ -1264,3 +1264,5 @@ body>#chat {
 @media(max-width:760px) {.readshot .fact {display:block}}
 
 .shotActions {flex-wrap:wrap;margin:12px 0}
+
+#renderError {color:#a62b20; font-size:13px; line-height:1.6}

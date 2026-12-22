@@ -79,6 +79,7 @@ def generate(d, output, progress=lambda *_: None):
         ]
 
         def scene(t, frame):
+            update(frame)
             i = bisect.bisect_right(cuts, frame) - 1
             n = cuts[i + 1] - cuts[i]
             p = (frame - cuts[i]) / n
@@ -122,7 +123,6 @@ def generate(d, output, progress=lambda *_: None):
             cuts=cuts,
             threads=5,
             crf=18,
-            check=update,
         )
         progress(97, "合成音轨与字幕")
         cmd = [
@@ -144,6 +144,7 @@ def generate(d, output, progress=lambda *_: None):
             str(root / "final.mp4"),
         ]
         subprocess.run(cmd, check=True)
+        progress(98, "合成音轨与字幕")
         output.with_suffix(".srt").write_text(
             "".join(
                 f"{i + 1}\n{stamp(a)} --> {stamp(b)}\n{s}\n\n"
