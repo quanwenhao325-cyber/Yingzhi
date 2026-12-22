@@ -250,6 +250,7 @@ function voiceNote(v) {
 }
 
 function privacy() {
+    $('spec').textContent = ($('seconds').value || 60) + ' 秒 · ' + $('defaultRatio').value
     const engine = $('engine').value,
         ds = engine === 'deepseek',
         note = $('note').value.trim()
@@ -260,7 +261,7 @@ function privacy() {
     const approx = ((flash ? 2 : 9) * maxin * Math.ceil(n / 182) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
     $('privacy').textContent = (ds ? (note ? '将发送导入资料。' : '') + 'DeepSeek 约 ¥' + approx.toFixed(2) + ' / 稿，实际按量计费。' : note || engine === 'local' ? '资料在本地摘录。' : '百科原文摘录，AI 讲解可切换 DeepSeek。') + voiceNote($('defaultVoice').value)
     $('photoPref').hidden = !config?.version || !!note || engine === 'local'
-    if (!$('photoPref').hidden && $('autoPhotos').checked) $('privacy').textContent += ' 仅用关键词联网配图，可在偏好中关闭。'
+    if (!$('photoPref').hidden && $('autoPhotos').checked) $('privacy').textContent += ' 仅用关键词联网配图，可在创作设置中关闭。'
 }
 
 function status(state) {
@@ -336,7 +337,11 @@ all('[data-page],[data-go]').forEach(el => el.onclick = () => {
 handle('logo', () => show('home'));
 handle('edit', () => show('desk'));
 handle('readagain', () => show('read'))
-handle('prefs', () => $('prefPane').hidden = !$('prefPane').hidden)
+handle('prefs', () => {
+    $('prefPane').hidden = !$('prefPane').hidden
+    $('prefs').setAttribute('aria-expanded', String(!$('prefPane').hidden))
+})
+$('defaultRatio').onchange = privacy
 handle('attach', () => {
     $('inputExtra').hidden = false;
     $('note').focus()
@@ -434,7 +439,7 @@ function resetProjectView() {
     $('followup').value = ''
     for (const item of d.history) message(item.q, item.a)
 }
-async function start(instant) {
+async function start() {
     if (busy) return
     const req = requestData()
     if (req.engine === 'local' && !req.note) throw Error('离线模式请添加文字资料。');
@@ -443,7 +448,7 @@ async function start(instant) {
         throw Error('先输入感兴趣的知识点。')
     }
     if (req.engine === 'deepseek') requireDS()
-    if (req.seconds < 15 || req.seconds > 1800) throw Error('在偏好中选择 15 到 1800 秒。')
+    if (req.seconds < 15 || req.seconds > 1800) throw Error('在创作设置中选择 15 到 1800 秒。')
     if (!drafts.flush()) return
     lock(true);
     $('homeProgress').lastChild.textContent = req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
@@ -467,14 +472,12 @@ async function start(instant) {
         }
         if (!install(data)) return
         drafts.schedule()
-        show(instant ? 'desk' : 'read')
+        show('read')
     } finally {
         lock(false)
     }
-    if (instant) await render()
 }
-handle('explore', () => start(false));
-handle('auto', () => start(true))
+handle('explore', start)
 
 function release(el) {
     if (el.src?.startsWith('blob:')) URL.revokeObjectURL(el.src)
