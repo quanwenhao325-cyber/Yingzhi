@@ -231,3 +231,67 @@ class RenderControl(unittest.TestCase):
         for value in ("private exception data", "下一镜。"):
             self.assertNotIn(value, log + str(state))
         self.assertFalse(list(self.folder.glob("*.mp4")))
+
+
+class Publication(unittest.TestCase):
+    def test_release_has_only_the_five_public_files(self):
+        import io
+        import tempfile
+        import zipfile
+
+        from publication import write_package
+
+        doc = dict(
+            movie="a" * 32,
+            topic="星光",
+            sources=[dict(title="星图", url="https://example.org/star",
+                          text="不要发布原始导入内容", via="维基百科 · zh")],
+            scenes=[
+                dict(title="第一镜", text="简介备选。", refs=[1, 99],
+                     photos=[dict(title="夜晚", url="https://example.org/night",
+                                  license="CC0", artist="摄影师")]),
+                dict(title="第二镜", asset="b" * 32, text="本地素材。"),
+            ],
+            history=[dict(q="不要发布的历史")],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / (doc["movie"] + ".mp4")).write_bytes(b"movie bytes")
+            out = io.BytesIO()
+            write_package(out, doc, folder, folder, b"jpeg bytes", "我编辑的简介")
+            with zipfile.ZipFile(out) as z:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(set(z.namelist()), {
+                    "视频.mp4", "封面.jpg", "标题.txt", "简介.txt", "来源.txt"
+                })
+                self.assertEqual(z.read("视频.mp4"), b"movie bytes")
+                self.assertEqual(z.read("封面.jpg"), b"jpeg bytes")
+                self.assertEqual(z.read("标题.txt").decode(), doc["topic"])
+                self.assertEqual(z.read("简介.txt").decode(), "我编辑的简介")
+                text = z.read("来源.txt").decode()
+                for label in ["星图", "/star", "CC BY-SA", "/night", "摄影师", "CC0", "本机导入"]:
+                    self.assertIn(label, text)
+                for hidden in ["[99]", "不要发布", doc["scenes"][1]["asset"], tmp]:
+                    self.assertNotIn(hidden, text)
+
+    def test_only_completed_local_movies_and_demos_are_allowed(self):
+        import io
+        import tempfile
+        import zipfile
+        from publication import write_package
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            library = folder / "library"
+            library.mkdir()
+            (folder / "flight.mp4").write_bytes(b"demo")
+            (library / ("b" * 32 + ".mp4")).symlink_to(folder / "flight.mp4")
+            draft = dict(topic="飞机", scenes=[dict(title="升力", text="用于简介。")])
+            for movie in (None, "", "../flight", "a" * 32, "b" * 32):
+                with self.subTest(movie=movie), self.assertRaises(ValueError):
+                    write_package(io.BytesIO(), dict(draft, movie=movie), library, folder, b"", "")
+            out = io.BytesIO()
+            write_package(out, dict(draft, movie="flight"), library, folder, b"jpg", "")
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(z.read("视频.mp4"), b"demo")
+                self.assertEqual(z.read("简介.txt").decode(), "用于简介。")

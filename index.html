@@ -8,7 +8,7 @@
 </div></header>
 <main>
 <div id="saveAlert" class="wrap row" hidden role="alert"><span id="saveProblem"></span><button id="backup" class="light">导出项目 JSON</button><button id="retrySave" class="light">重试保存</button></div>
-<div id="legacy" class="wrap mini" hidden>当前仍是旧服务。如需高清配图和随镜配乐，请打开新版映知。原作品库保留在当前浏览器。</div>
+<div id="legacy" class="wrap mini" hidden>当前仍是旧服务。请退出后在同一端口重启映知，启用新版出处核对、取消渲染和发布包。</div>
 <div id="home" class="page wrap">
 <section class="hero">
 <div class="hintline"><i data-i="stars"></i> 中文科普视频工作台</div>
@@ -122,7 +122,10 @@
 <div class="wrap page" id="learn" hidden><h2>学习空间</h2><div id="stats"></div><div class="reading"><div><section class="paper"><h3>知识地图</h3><div id="map"></div></section><section class="paper"><h3>系列课程</h3><div class="row"><input id="courseName" placeholder="想系统学习的主题"><button id="course" class="soft">规划六节课</button></div><div id="lessons"></div></section></div><aside><section class="paper"><h3>今日推荐</h3><div id="rec"></div></section><section class="paper"><h3>自测与复习</h3><div id="test"></div></section></aside></div></div>
 </main>
 <dialog id="config"><h2>模型设置</h2><p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label><label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini" id="usage"></p><p class="mini">联网写稿、翻译和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p><button class="soft wide" data-close>完成</button></dialog>
-<dialog id="downloads"><h2>导出与发布</h2><div class="grid" id="files"></div><p class="mini">MP4、音频和字幕需要先合成。项目 JSON 不包含本地素材和密钥。</p><label>发布平台<select id="platform"><option>哔哩哔哩</option><option>抖音</option><option>小红书</option></select></label><textarea id="copy" rows="5"></textarea><div class="row"><button id="write" class="light">DeepSeek 润色</button><button id="copyText" class="soft">复制文案</button><button class="primary push" data-close>完成</button></div></dialog>
+<dialog id="downloads"><div class="row"><h2>导出与发布</h2><button class="push" data-close aria-label="关闭">关闭</button></div>
+<button id="package" class="primary wide" disabled><i data-i="down"></i>下载发布包 ZIP</button>
+<p class="mini" id="packageHint" role="status"></p>
+<div class="grid" id="files"></div><p class="mini">MP4、音频和字幕需要先合成。项目 JSON 不包含本地素材和密钥。</p><label>发布平台<select id="platform"><option>哔哩哔哩</option><option>抖音</option><option>小红书</option></select></label><label>发布简介<textarea id="copy" rows="4"></textarea></label><div class="row"><button id="write" class="light">DeepSeek 润色</button><button id="copyText" class="soft">复制文案</button><button class="primary push" data-close>完成</button></div></dialog>
 <div hidden id="chat"><h3>继续追问</h3><div id="messages"></div><textarea rows="2" id="followup" placeholder="能换个例子解释吗？"></textarea><button class="soft wide" id="send">问 DeepSeek</button></div>
 <input type="file" id="docs" accept=".txt,.md,.pdf" hidden><input type="file" id="jsonFile" accept=".json" hidden><input type="file" id="assetFile" accept=".jpg,.jpeg,.png,.mov,.mp4,.webm" hidden>
 <div id="toast" role="status" hidden></div><script src="/lab.js"></script></body></html>

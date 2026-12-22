@@ -44,7 +44,7 @@ async function api(url, body, raw = false) {
         body: raw ? body : JSON.stringify(body)
     } : {})
     if (!res.ok) throw Error((await res.json()).error || '请求失败')
-    return ['still', 'cover', 'listen', 'score'].includes(url) ? res.blob() : res.json()
+    return ['still', 'cover', 'listen', 'score', 'package'].includes(url) ? res.blob() : res.json()
 }
 
 
@@ -1312,7 +1312,27 @@ handle('export', () => {
         el.append(b)
     }
     copyTemplate();
+    $('package').disabled = !d.movie || !config.releasePackage
+    $('packageHint').textContent = !config.releasePackage ? '请重启新版映知服务后下载发布包。' :
+        d.movie ? '包含视频、第 ' + (at + 1) + ' 镜封面、作品标题、下方发布简介和来源列表。' : '生成视频后即可下载发布包。'
     $('downloads').showModal()
+})
+handle('package', async () => {
+    const button = $('package')
+    const hint = $('packageHint')
+    const project = d
+    const filename = project.topic + '-发布包.zip'
+    button.disabled = true
+    hint.textContent = '正在打包视频和发布资料…'
+    try {
+        const archive = await api('package', {project, index: at, description: $('copy').value})
+        download(filename, archive)
+        if (project === d) hint.textContent = '发布包已生成，请查看浏览器下载列表。'
+    } catch (err) {
+        if (project === d) hint.textContent = '打包失败 · ' + err.message
+    } finally {
+        if (project === d) button.disabled = false
+    }
 })
 $('platform').onchange = copyTemplate
 handle('write', async () => {
@@ -1623,6 +1643,7 @@ async function boot() {
     status(config.status)
     if (config.status.connected) $('engine').value = 'deepseek'
     privacy();
+    $('legacy').hidden = !!config.releasePackage
     if (!config.version) {
         document.title = '映知 2.0 · 科普创作工作室'
         defaults.music = false

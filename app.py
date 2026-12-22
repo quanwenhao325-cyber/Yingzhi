@@ -2,10 +2,13 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os, json, sys, webbrowser, re, io
+import shutil
+import tempfile
 from urllib.parse import urlsplit
 from story import BOOK, preset, check
 from render import ROOT
 from render_jobs import RenderJobs
+from publication import write_package
 from art import draw, sk
 import research, media, speech, cosmos, score, photos
 import pypdf
@@ -66,6 +69,19 @@ class Web(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def package(self, project, cover, description):
+        with tempfile.TemporaryFile(dir=dest) as tmp:
+            write_package(tmp, project, dest, ROOT / "demo", cover, description)
+            size = tmp.tell()
+            tmp.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="Yingzhi.zip"')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            shutil.copyfileobj(tmp, self.wfile, 512 * 1024)
+
     def media(self, p):
         size = p.stat().st_size
         rg = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
@@ -117,6 +133,7 @@ class Web(BaseHTTPRequestHandler):
                         moods=score.MOODS,
                         version="3.0",
                         cancelRender=True,
+                        releasePackage=True,
                         featured=json.loads((dest / "featured.json").read_text())
                         if (dest / "featured.json").is_file()
                         else None,
@@ -237,10 +254,12 @@ class Web(BaseHTTPRequestHandler):
                     speech.raw_wav(a * float(d.get("musicLevel", 100)) / 50),
                     "audio/wav",
                 )
-            if self.path in ("/still", "/cover"):
+            if self.path in ("/still", "/cover", "/package"):
                 i = int(data.get("index", 0))
-                cover = self.path == "/cover"
-                if data.get("rawPhoto") and d["scenes"][i].get("photos"):
+                if not 0 <= i < len(d["scenes"]):
+                    raise ValueError("请选择有效镜头。")
+                cover = self.path != "/still"
+                if not cover and data.get("rawPhoto") and d["scenes"][i].get("photos"):
                     photo = photos.load(d["scenes"][i]["photos"][0]["id"])
                     width = min(photo.width(), 1920 if data.get("large") else 320)
                     im = photo.resize(
@@ -264,7 +283,10 @@ class Web(BaseHTTPRequestHandler):
                     ),
                     media=media.frame(d["scenes"][i].get("asset"), 1),
                 )
-                return self.send(bytes(im.encodeToData(sk.kJPEG, 95)), "image/jpeg")
+                jpeg = bytes(im.encodeToData(sk.kJPEG, 95))
+                if self.path == "/package":
+                    return self.package(d, jpeg, data.get("description", ""))
+                return self.send(jpeg, "image/jpeg")
             if self.path == "/render":
                 return self.send({"id": jobs.start(d)})
             self.send_error(404)
