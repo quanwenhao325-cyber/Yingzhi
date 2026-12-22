@@ -113,6 +113,6 @@ class StudioTests(unittest.TestCase):
             "research.request",
             return_value=speech.raw_wav(np.sin(np.arange(44100) * 0.12) * 0.45),
         ):
-            a, m = speech.natural("tide", "语音协议测试。", 1)
+            a, m = speech._synthesize("tide", "语音协议测试。", 1)
             self.assertEqual(len(a), 44100)
             self.assertEqual(m, [])

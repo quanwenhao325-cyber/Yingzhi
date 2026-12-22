@@ -196,7 +196,7 @@ class Web(BaseHTTPRequestHandler):
                     raise ValueError("语速超出范围。")
                 samples, _ = speech.sentence(
                     data["speaker"],
-                    data["text"][:220],
+                    data["text"][:400 if data["speaker"] == "english" else 220],
                     data.get("speed", 1),
                     data.get("recording"),
                 )

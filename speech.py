@@ -2,7 +2,7 @@ import asyncio, edge_tts, io, wave, subprocess, re, math, time
 import imageio_ffmpeg
 import numpy as np
 from functools import lru_cache
-import research, score, media
+import research, score, media, speech_cache
 
 SR = 44100
 ONLINE = {
@@ -71,6 +71,17 @@ def decode(raw, speed=1.0):
 
 @lru_cache(maxsize=24)
 def natural(voice, text, speed):
+    # Preview and export both arrive here after resolving the speaker and language.
+    if voice not in ONLINE and voice not in ("stella", "tide"):
+        raise ValueError("请选择可用音色。")
+    return speech_cache.get_or_create(
+        media.folder / "tts",
+        (SR, voice, ONLINE.get(voice), text, float(speed)),
+        lambda: _synthesize(voice, text, speed),
+    )
+
+
+def _synthesize(voice, text, speed):
     if voice in ONLINE:
         for attempt in range(2):
             try:
@@ -85,15 +96,13 @@ def natural(voice, text, speed):
                         "在线配音暂时不可用，请稍后重试或切换本地配音。"
                     ) from None
                 time.sleep(0.35)
-    elif voice in ("stella", "tide"):
+    else:
         raw = research.request(
             "v1/tools/tts", dict(text=text, voice_id=voice, format="wav")
         )
         a = decode(raw, speed)
         marks = []
-    else:
-        raise ValueError("请选择可用音色。")
-    if not len(a) or np.max(np.abs(a)) < 0.002:
+    if not len(a) or not np.isfinite(a).all() or np.max(np.abs(a)) < 0.002:
         raise ValueError("配音为空，请调整文本。")
     return a * min(3, 0.83 / np.max(np.abs(a))), marks
 

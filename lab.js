@@ -130,8 +130,8 @@ for (const k of ['speaker', 'defaultVoice'])
 function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
-    if (['stella', 'tide'].includes(v)) return '将旁白发送至 DeepSeek，按字符计费。'
-    return '旁白将发送至微软在线语音服务。'
+    if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
+    return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
 function privacy() {
@@ -314,7 +314,7 @@ async function start(instant) {
         $('question').focus();
         throw Error('先输入感兴趣的知识点。')
     }
-    if (req.engine === 'deepseek' || (instant && ['stella', 'tide'].includes($('defaultVoice').value))) requireDS()
+    if (req.engine === 'deepseek') requireDS()
     if (req.seconds < 15 || req.seconds > 1800) throw Error('在偏好中选择 15 到 1800 秒。')
     lock(true);
     $('homeProgress').lastChild.textContent = req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
@@ -492,7 +492,7 @@ function syncOptions() {
     $('player').querySelector('.stage').classList.toggle('portrait', d.ratio !== '16:9')
     const text = d.scenes.map(s => s.text).join('')
     const secs = Math.round(text.length / 4.4 / d.speed + d.scenes.reduce((sum, s) => sum + (s.hold || 0) + .6, 0))
-    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : ''
+    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : ''
     $('estimate').textContent = (d.movie ? '已合成 ' + clock(Math.round(d.cuts.at(-1))) : '约 ' + clock(secs)) + ' · ' + text.length + ' 字' + tts
 }
 
@@ -696,7 +696,6 @@ handle('listen', async () => {
     const s = d.scenes[at]
     const speaker = d.speaker === 'duo' ? ($('role').value === 'ask' ? 'warm' : 'young') : d.speaker
     if (speaker === 'mute') throw Error('请先选择音色。')
-    if (['stella', 'tide'].includes(speaker)) requireDS()
     let text = speaker === 'english' ? s.en : s.text
     if (!text?.trim()) throw Error('请先补充旁白。')
     const b = $('listen'),
@@ -741,7 +740,6 @@ function validate() {
 async function render() {
     if (busy) return
     validate()
-    if (['stella', 'tide'].includes(d.speaker)) requireDS()
     if ((d.bilingual || d.speaker === 'english') && d.scenes.some(s => !s.en?.trim())) throw Error('请先补全英文字幕或点击翻译。')
     lock(true);
     $('audio').pause();
