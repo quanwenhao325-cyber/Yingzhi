@@ -23,6 +23,24 @@ class Workbench(unittest.TestCase):
         for name in ("bilingual", "chime", "mood"):
             self.assertIsNotNone(advanced.find(id=name))
 
+    def test_studio_panels_and_screenshots(self):
+        import struct
+
+        ids = [el["id"] for el in self.page.select("[id]")]
+        self.assertEqual(len(ids), len(set(ids)))
+        panels = self.page.select("#desk .workspace > *")
+        self.assertEqual(len(panels), 3)
+        for panel, selectors in zip(panels, [
+            ["#frames", "#add"], ["#player", "#script", "#sceneSource"],
+            ["#advanced", "#prompt", "#own"],
+        ]):
+            for selector in selectors:
+                self.assertIsNotNone(panel.select_one(selector), selector)
+        docs = Path(__file__).with_name("docs")
+        for width, height in [(1440, 900), (390, 844)]:
+            with (docs / f"studio-{width}x{height}.png").open("rb") as f:
+                self.assertEqual(struct.unpack(">II", f.read(24)[16:24]), (width, height))
+
     def test_draft_before_render(self):
         home = self.page.select_one("#home")
         self.assertEqual([b.text for b in home.select(".primary")], ["生成讲稿"])

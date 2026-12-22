@@ -1,5 +1,9 @@
 const $ = id => document.getElementById(id)
 const symbols = {
+    pen: 'M14 5l5 5M4 20l5-1 12-12-5-5L4 14zM13 21h8',
+    desk: 'M3 4h18v16H3zM3 9h18M9 9v11',
+    up: 'M12 20V4l-6 6M12 4l6 6',
+    drop: 'M12 4v16l-6-6M12 20l6-6',
     folder: 'M3 19V5h7l2 3h9v11Z',
     save: 'M4 20V4h12l4 4v12ZM8 20v-7h8v7M8 4v5h7V4',
     undo: 'M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3',
@@ -722,6 +726,16 @@ function output() {
     for (const n of ['seek', 'mute', 'play']) $(n).disabled = !d.movie
 }
 
+function syncShot() {
+    const s = d.scenes[at]
+    $('textCount').textContent = s.text.length + ' / 220'
+    $('shotDuration').textContent = (d.cuts ? '' : '约 ') + shotSeconds(d, at).toFixed(1) + ' 秒'
+    const pending = sentenceProof(s, d.sources).filter(row => !row.quote).length
+    $('proofSummary').textContent = pending ? '本镜出处 · ' + pending + ' 句待核对' : '本镜出处'
+    $('proofSummary').classList.toggle('unverified', pending > 0)
+    $('sceneSource').innerHTML = proofCards(s)
+}
+
 function invalidate(allScenes = false) {
     if (d.movie) {
         delete d.movie;
@@ -731,6 +745,7 @@ function invalidate(allScenes = false) {
     $('audio').pause();
     $('audio').hidden = true
     syncOptions()
+    syncShot()
     clearTimeout(previewTimer)
     const index = at
     previewTimer = setTimeout(() => {
@@ -742,10 +757,17 @@ function invalidate(allScenes = false) {
     }, 320)
 }
 
+function shotInfo(i) {
+    const scene = d.scenes[i]
+    return '<span class="shotIndex">' + pad(i + 1) + '</span><span class="shotLabel"><strong>' +
+        esc(scene.title || '未命名镜头') + '</strong><small>' + shotSeconds(d, i).toFixed(1) +
+        ' 秒</small></span><span class="shotText">' + esc(scene.text || '待填写旁白') + '</span>'
+}
+
 function updateThumb(i) {
     const b = $('frames').children[i];
     if (!b) return
-    b.lastChild.textContent = pad(i + 1) + '  ' + d.scenes[i].title
+    fill(b.lastChild, shotInfo(i))
     still(b.firstChild, d, i)
 }
 
@@ -779,7 +801,7 @@ function frames() {
         b.className = 'frame';
         b.draggable = true;
         b.dataset.index = i
-        fill(b, '<img draggable="false" alt=""><span>' + pad(i + 1) + '  ' + esc(s.title) + '</span>')
+        fill(b, '<img draggable="false" alt=""><span class="shotMeta">' + shotInfo(i) + '</span>')
         frameList.append(b);
         lazy.observe(b)
         b.onclick = () => {
@@ -817,7 +839,7 @@ function select(i) {
     $('labels').value = (s.labels || []).join('，');
     $('hold').value = s.hold || 0
     $('role').value = s.role || (i % 2 ? 'answer' : 'ask')
-    $('sceneSource').innerHTML = proofCards(s)
+    syncShot()
     showRoll(s);
     showCue()
     $('audio').pause();
@@ -826,8 +848,9 @@ function select(i) {
     Array.from(box.children).forEach((el, j) => el.classList.toggle('on', j === i))
     const b = box.children[i]
     if (b) {
-        let dx = b.getBoundingClientRect().x - box.getBoundingClientRect().x
-        if (dx < 0 || dx + b.offsetWidth > box.clientWidth) box.scrollLeft += dx - 4
+        const offset = b.getBoundingClientRect().top - box.getBoundingClientRect().top
+        if (offset < 0) box.scrollTop += offset - 4
+        else if (offset + b.offsetHeight > box.clientHeight) box.scrollTop += offset + b.offsetHeight - box.clientHeight + 4
     }
     if (movie.hidden) still($('still'), d, i, true)
 }
@@ -858,7 +881,7 @@ for (const [id, field] of Object.entries({
             d.caveat = '旁白已经手动修改，请重新核实出处。'
         }
         d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
-        if (id === 'script') $('sceneSource').innerHTML = proofCards(d.scenes[at])
+
         invalidate()
     }
 }
