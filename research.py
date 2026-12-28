@@ -96,6 +96,40 @@ def _actual(path, body, data=None):
     return 0.0
 
 
+def _plan_estimate(scope, seconds, searches):
+    """DeepSeek 写稿整单的保守费用预估（元）：检索 + 全部写稿批次。
+
+    每批输入按材料上限估算（citation_context 最多 10 份、每份 1800 字，
+    再加提示词余量），输出按 ai() 的 max_tokens=9500 上限估算，
+    与逐请求预估同一口径。实际费用通常明显低于此数。
+    """
+    count = max(3, round(seconds / 13))
+    batches = math.ceil(count / 14)
+    price_in, price_out = PRICES.get(MODEL, PRICES[MODELS[0]])
+    per_batch = (20000 * price_in + 9500 * price_out) / 1e6
+    return searches * SEARCH_YUAN + batches * per_batch
+
+
+def _precheck_plan(scope, seconds, searches):
+    """发出任何付费请求（包括检索）之前做整单预算预检。
+
+    超限时整单拒绝、零请求发出，避免检索先花钱、写稿再被拒。
+    """
+    if not KEY:
+        raise ValueError("请先在设置里连接 DeepSeek，或改用公开百科。")
+    estimate = _plan_estimate(scope, seconds, searches)
+    with lock:
+        if BUDGET_YUAN and spent_yuan + reserved_yuan + estimate > BUDGET_YUAN:
+            raise ValueError(
+                f"已达到本次运行预算上限 ¥{BUDGET_YUAN:.2f}"
+                f"（已用及预留约 ¥{spent_yuan + reserved_yuan:.2f}，"
+                f"本次整单预估约 ¥{estimate:.2f}，含检索与写稿），"
+                "未发出任何请求。"
+                "可在「模型设置」调高上限，或重启服务重新计数。"
+            )
+    return estimate
+
+
 def request(path, body=None, key=None, timeout=90):
     global spent_yuan, reserved_yuan
     key = KEY if key is None else key
@@ -385,8 +419,9 @@ def cloud_search(q, scope):
             seen.add(host)
             out.append(
                 dict(
-                    title=str(r.get("title") or host)[:140],
-                    text=text[:1650],
+                    # 统一转简体：繁体来源与简体旁白做证据重叠比对时会恒低误报。
+                    title=cn.convert(str(r.get("title") or host))[:140],
+                    text=cn.convert(text)[:1650],
                     url=url,
                     via=host,
                 )
@@ -422,6 +457,11 @@ def source_plan(data):
     if not q and not note:
         raise ValueError("先输入一个问题，或导入资料。")
     engine = data.get("engine", "public")
+    depth = data.get("level", "通俗易懂")
+    seconds = max(15, min(1800, int(data.get("seconds", 60))))
+    if engine == "deepseek":
+        # 整单预检必须在检索之前：本地资料无检索费，联网按 scope 计次。
+        _precheck_plan(scope, seconds, 0 if note else (2 if scope == "deep" else 1))
     if note:
         sources = [
             dict(
@@ -440,8 +480,6 @@ def source_plan(data):
         sources = public(q, scope)
     else:
         raise ValueError("离线模式请导入资料或使用内置选题。")
-    depth = data.get("level", "通俗易懂")
-    seconds = max(15, min(1800, int(data.get("seconds", 60))))
     if engine == "deepseek":
         if len(sources) > 10:
             raise ValueError("联网写稿每次最多使用 18000 字，请分篇导入。")

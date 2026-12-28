@@ -1,3 +1,4 @@
+import json
 import unittest
 from collections import Counter
 from unittest.mock import Mock, patch
@@ -111,6 +112,63 @@ class BudgetTests(unittest.TestCase):
         for bad in (-1, 10001, "5", True, None):
             with self.assertRaises(ValueError):
                 research.set_budget({"budget_yuan": bad})
+
+    def _plan_mocks(self):
+        search = Mock(json=Mock(return_value={"results": [{
+            "title": "极光",
+            "summary": "極光是高緯度地區夜晚的大氣發光現象，太陽風帶電粒子激發高層大氣分子發光，形成彩色光帶，常見於南北極附近的高緯度地區夜空之中。",
+            "content": "",
+            "url": "https://example.org/aurora",
+        }]}))
+        story = {"summary": "极光来自带电粒子。", "caveat": "", "quiz": [],
+                 "scenes": [{"title": "极光", "text": "带电粒子激发大气分子发光。",
+                             "en": "", "refs": [1], "photoQuery": "aurora",
+                             "tone": "wonder", "diagram": "flow",
+                             "labels": ["粒子", "发光"], "role": "answer"}]}
+        chat = Mock(json=Mock(return_value={
+            "choices": [{"message": {"content": json.dumps(story, ensure_ascii=False)}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}))
+
+        def fake(method, url, **kwargs):
+            return search if "tools/search" in url else chat
+
+        return fake
+
+    def test_plan_precheck_rejects_whole_order_before_search(self):
+        # 0.01 元预算：整单预检在检索之前拒绝，零请求发出、不产生费用。
+        research.BUDGET_YUAN = 0.01
+        with patch("research.httpx.request") as req:
+            with self.assertRaisesRegex(ValueError, "整单预估"):
+                research.source_plan({"topic": "为什么会有极光",
+                                      "engine": "deepseek", "seconds": 60})
+        req.assert_not_called()
+        self.assertEqual(research.spent_yuan, 0.0)
+        self.assertEqual(research.usage.get("search", 0), 0)
+
+    def test_plan_precheck_allows_when_budget_sufficient(self):
+        with patch("research.httpx.request", side_effect=self._plan_mocks()) as req:
+            plan = research.source_plan({"topic": "为什么会有极光",
+                                         "engine": "deepseek", "seconds": 60})
+        self.assertEqual(len(plan["scenes"]), 1)
+        self.assertEqual(req.call_count, 2)  # 检索 + 写稿
+        # 繁体检索结果入库时转简体，避免证据重叠比对恒低误报。
+        self.assertIn("极光", plan["sources"][0]["text"])
+        self.assertNotIn("極", plan["sources"][0]["text"])
+
+    def test_note_plan_precheck_before_writing(self):
+        note = "天空为什么是蓝色。空气分子散射蓝光更强，所以白天天空看起来是蓝色的。" * 4
+        research.BUDGET_YUAN = 0.01
+        with patch("research.httpx.request") as req:
+            with self.assertRaisesRegex(ValueError, "整单预估"):
+                research.source_plan({"topic": "天空为什么是蓝色的", "note": note,
+                                      "engine": "deepseek", "seconds": 60})
+        req.assert_not_called()
+        research.BUDGET_YUAN = 5.0
+        with patch("research.httpx.request", side_effect=self._plan_mocks()) as req:
+            plan = research.source_plan({"topic": "天空为什么是蓝色的", "note": note,
+                                         "engine": "deepseek", "seconds": 60})
+        self.assertEqual(len(plan["scenes"]), 1)
+        self.assertEqual(req.call_count, 1)  # 本地资料无检索，只有写稿
 
 
 if __name__ == "__main__":
