@@ -40,7 +40,7 @@ async function api(url, body, raw = false) {
         body: raw ? body : JSON.stringify(body)
     } : {})
     if (!res.ok) throw Error((await res.json()).error || '请求失败')
-    return ['still', 'cover', 'listen', 'score'].includes(url) ? res.blob() : res.json()
+    return ['still', 'cover', 'listen', 'score', 'package/export'].includes(url) ? res.blob() : res.json()
 }
 
 
@@ -1357,11 +1357,28 @@ function library() {
         })
     }
 }
+function uniqueTopic(topic, existing) {
+    if (!existing.includes(topic)) return topic
+    let name = topic + '（导入）', n = 2
+    while (existing.includes(name)) name = topic + '（导入' + n++ + '）'
+    return name
+}
 handle('open', () => $('jsonFile').click())
 $('jsonFile').onchange = action(async e => {
     const f = e.target.files[0];
     if (!f) return;
     e.target.value = ''
+    if (/\.yingzhi$/i.test(f.name)) {
+        const result = await api('package/import', f, true)
+        const p = result.project
+        if (!Array.isArray(p.scenes) || !p.scenes.length) throw Error('无效的项目包。')
+        p.topic = uniqueTopic(p.topic || '导入的作品', drafts.shelf().map(x => x.topic))
+        if (install(p)) {
+            show('desk')
+            notify('项目包已导入：' + result.assets + ' 个素材文件' + (result.tts ? '，含 ' + result.tts + ' 条配音缓存' : '') + '。')
+        }
+        return
+    }
     let p = JSON.parse(await f.text())
     if (!Array.isArray(p.scenes) || !p.scenes.length || p.scenes.length > 180 || typeof p.topic !== 'string' || p.scenes.some(s => typeof s.title !== 'string' || typeof s.text !== 'string')) throw Error('无效的项目文件。')
     delete p.movie;
@@ -1431,6 +1448,10 @@ handle('export', () => {
             ['jpg', '当前镜头封面', () => api('cover', {
                 project: d,
                 index: at
+            })],
+            ['yingzhi', '项目包（含素材）', () => api('package/export', {
+                project: d,
+                include_tts: $('packageTts').checked
             })],
             ['json', '可编辑项目', projectJSON],
             ['txt', '讲稿与引用', () => new Blob([d.topic + '\n\n' + d.scenes.map(s => s.title + '\n' + s.text + (s.refs || []).map(n => '[' + n + ']').join('') + '\n' + (s.en || '')).join('\n\n') + '\n\n' + bibliography()])]

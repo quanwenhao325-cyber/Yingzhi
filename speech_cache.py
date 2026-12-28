@@ -67,6 +67,11 @@ def _digest(identity):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def digest(identity):
+    """Cache filename stem for an identity, for project packaging."""
+    return _digest(identity)
+
+
 def get_or_create(folder, identity, synthesize, *, legacy_identity=None):
     digest = _digest(identity)
     path = folder / (digest + ".zip")
