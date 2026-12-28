@@ -1277,3 +1277,12 @@ body>#chat {
 #credit {overflow-wrap:anywhere}
 #photoPanel p+p {margin-top:10px}
 #legacy {padding-top:20px;color:#614205}
+
+#pronBox{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+#pronBox summary{cursor:pointer;font-size:13px;color:#505671}
+#pronList{max-height:260px;overflow:auto;display:grid;gap:6px;margin:8px 0}
+.pron-row{display:flex;align-items:center;gap:6px}
+.pron-row input{padding:6px 8px;font-size:13px}
+.pron-row .pron-word{flex:0 0 34%}
+.pron-row .pron-pinyin{flex:0 0 auto}
+.pron-row button{flex:0 0 auto;padding:6px 8px}

@@ -1375,7 +1375,7 @@ $('jsonFile').onchange = action(async e => {
         p.topic = uniqueTopic(p.topic || '导入的作品', drafts.shelf().map(x => x.topic))
         if (install(p)) {
             show('desk')
-            notify('项目包已导入：' + result.assets + ' 个素材文件' + (result.tts ? '，含 ' + result.tts + ' 条配音缓存' : '') + '。')
+            notify('项目包已导入：' + result.assets + ' 个素材文件' + (result.tts ? '，含 ' + result.tts + ' 条配音缓存' : '') + (result.pronunciation_added ? '，合并 ' + result.pronunciation_added + ' 条发音词典' : '') + '。'); pronLoad()
         }
         return
     }
@@ -1771,6 +1771,86 @@ async function photoMatch(one) {
 handle('findPhoto', () => photoMatch(true))
 handle('autoFill', () => photoMatch(false))
 
+let pronEntries = []
+function pronRender() {
+    const list = $('pronList');
+    list.replaceChildren();
+    $('pronCount').textContent = pronEntries.length ? '· ' + pronEntries.length + ' 条' : '';
+    pronEntries.forEach((entry, i) => {
+        const row = document.createElement('div');
+        row.className = 'pron-row';
+        const word = document.createElement('input');
+        word.className = 'pron-word';
+        word.value = entry.word;
+        word.maxLength = 12;
+        word.setAttribute('aria-label', '要纠正的词');
+        word.oninput = () => entry.word = word.value;
+        const reading = document.createElement('input');
+        reading.value = entry.reading;
+        reading.maxLength = 40;
+        reading.setAttribute('aria-label', '读法（同音字或拼音）');
+        reading.oninput = () => entry.reading = reading.value;
+        const pinyin = document.createElement('small');
+        pinyin.className = 'pron-pinyin';
+        pinyin.textContent = entry.pinyin || '';
+        const trial = document.createElement('button');
+        trial.className = 'light';
+        trial.textContent = '试听';
+        trial.onclick = action(async () => {
+            const speaker = ['mute', 'english', 'original', 'duo'].includes(d?.speaker) ? 'local' : (d?.speaker || 'local');
+            const result = await api('listen', {
+                speaker,
+                text: '请听这个词：' + word.value + '。',
+                speed: d?.speed || 1
+            });
+            const a = $('audio');
+            release(a);
+            a.src = URL.createObjectURL(result);
+            a.hidden = false;
+            await a.play();
+        });
+        const del = document.createElement('button');
+        del.className = 'light';
+        del.textContent = '删除';
+        del.setAttribute('aria-label', '删除条目 ' + entry.word);
+        del.onclick = () => {
+            pronEntries.splice(i, 1);
+            pronRender();
+        };
+        row.append(word, reading, pinyin, trial, del);
+        list.append(row);
+    });
+}
+async function pronLoad() {
+    try {
+        pronEntries = (await api('pronunciation')).entries || [];
+        pronRender();
+    } catch {
+        $('pronBox').hidden = true;
+    }
+}
+handle('pronAdd', () => {
+    const word = $('pronWord').value.trim(),
+        reading = $('pronReading').value.trim();
+    if (!word || !reading) throw Error('请填写词和读法。');
+    if (pronEntries.some(e => e.word === word)) throw Error('词典里已有「' + word + '」，可直接改那一条。');
+    pronEntries.unshift({ word, reading, pinyin: '' });
+    $('pronWord').value = $('pronReading').value = '';
+    pronRender();
+    notify('已加入列表，点「保存词典」后生效。');
+});
+handle('pronSave', async () => {
+    pronEntries = (await api('pronunciation', { entries: pronEntries })).entries;
+    pronRender();
+    notify('发音词典已保存，试听和渲染都会按新读法合成。');
+});
+handle('pronReset', async () => {
+    if (!confirm('恢复内置默认词典？你的自定义条目会被替换。')) return;
+    pronEntries = (await api('pronunciation/reset', {})).entries;
+    pronRender();
+    notify('已恢复默认发音词典。');
+});
+
 async function boot() {
     config = await api('init');
     status(config.status)
@@ -1793,5 +1873,6 @@ async function boot() {
     if ((restored && last.open) || location.hash === '#studio') show('desk')
     gallery()
     checkJobs()
+    pronLoad()
 }
 boot().catch(e => notify('启动失败 · ' + e.message))

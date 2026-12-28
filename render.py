@@ -4,7 +4,7 @@ from functools import lru_cache
 import numpy as np
 import skia as sk
 from art import draw, size
-import speech, media, film
+import speech, media, film, pronunciation
 from core import stage
 from story import check
 from render_jobs import RenderCancelled
@@ -79,8 +79,10 @@ def _inputs(d):
 
 def _code_stamp():
     h = hashlib.sha256()
-    for name in ("render.py", "speech.py", "score.py"):
+    for name in ("render.py", "speech.py", "score.py", "pronunciation.py"):
         h.update((ROOT / name).read_bytes())
+    # A dictionary edit must not reuse a soundtrack recorded with old readings.
+    h.update(pronunciation.stamp().encode())
     return h.hexdigest()[:16]
 
 

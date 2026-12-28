@@ -2,7 +2,7 @@ import asyncio, edge_tts, io, wave, subprocess, re, math, time
 import imageio_ffmpeg
 import numpy as np
 from functools import lru_cache
-import research, score, media, speech_cache
+import research, score, media, speech_cache, pronunciation
 
 SR = 44100
 ONLINE = {
@@ -111,6 +111,8 @@ def cache_files(d):
     for i, scene in enumerate(d.get("scenes", [])):
         voice = voice_for(d, i)
         text = scene.get("en") if voice == "english" else scene.get("text", "")
+        if voice != "english" and text:
+            text = pronunciation.apply(text)
         if not text:
             continue
         identity = (SR, voice, ONLINE.get(voice), text)
@@ -209,6 +211,11 @@ def sentence(voice, text, speed, recording=None):
         raise ValueError("旁白需要包含可读文字。")
     if voice == "mute":
         return np.zeros(int(SR * max(1.5, len(text) / 4.4 / speed)), np.float32), []
+    # Dictionary replacement feeds synthesis (and its cache key) only;
+    # subtitles and scripts keep the original wording.  English, mute and
+    # original-voice takes are never rewritten.
+    if voice != "english":
+        text = pronunciation.apply(text)
     if voice == "local":
         from render import speak
 
