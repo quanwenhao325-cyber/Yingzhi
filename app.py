@@ -7,7 +7,7 @@ from story import BOOK, preset, check
 from render import ROOT, generate
 from render_jobs import JobStore, RenderCancelled, revision, summary
 from art import draw, sk
-import research, media, speech, cosmos, score, photos, project_package
+import research, media, speech, cosmos, score, photos, project_package, pronunciation
 import pypdf
 
 dest = media.folder
@@ -238,6 +238,8 @@ class Web(BaseHTTPRequestHandler):
                 )
             if path == "/status":
                 return self.send(research.status())
+            if path == "/pronunciation":
+                return self.send({"entries": pronunciation.load()})
             if path == "/jobs":
                 return self.send(
                     {"jobs": [summary(j) for j in store.list()]}
@@ -286,7 +288,12 @@ class Web(BaseHTTPRequestHandler):
                                 raise ValueError("项目包上传中断，请重试。")
                             f.write(block)
                             left -= len(block)
-                    return self.send(project_package.import_package(name, dest))
+                    result = project_package.import_package(name, dest)
+                    carried = result.pop("pronunciation", [])
+                    result["pronunciation_added"] = (
+                        pronunciation.merge(carried) if carried else 0
+                    )
+                    return self.send(result)
                 finally:
                     os.unlink(name)
             if not 0 < n <= 12000000:
@@ -304,6 +311,12 @@ class Web(BaseHTTPRequestHandler):
                 return self.send(research.connect(data))
             if self.path == "/budget":
                 return self.send(research.set_budget(data))
+            if self.path == "/pronunciation":
+                return self.send(
+                    {"entries": pronunciation.save(data.get("entries", []))}
+                )
+            if self.path == "/pronunciation/reset":
+                return self.send({"entries": pronunciation.reset()})
             if self.path == "/plan":
                 return self.send(research.source_plan(data))
             if self.path == "/assist":
@@ -375,6 +388,7 @@ class Web(BaseHTTPRequestHandler):
                         name,
                         include_tts=include_tts,
                         tts_files=speech.cache_files(d) if include_tts else (),
+                        pronunciation=pronunciation.load(),
                     )
                     return self.send_file(
                         dest / os.path.basename(name), "application/zip"

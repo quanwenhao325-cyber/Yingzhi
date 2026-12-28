@@ -112,7 +112,7 @@ def collect(project, library, include_tts=False, tts_files=()):
     return entries
 
 
-def export_package(project, library, out, include_tts=False, tts_files=()):
+def export_package(project, library, out, include_tts=False, tts_files=(), pronunciation=()):
     """Write a .yingzhi package to path ``out``; return the manifest."""
     project = check(copy.deepcopy(project))
     entries = collect(project, library, include_tts, tts_files)
@@ -132,6 +132,17 @@ def export_package(project, library, out, include_tts=False, tts_files=()):
         "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "topic": project.get("topic", ""),
         "include_tts": bool(include_tts),
+        # Pronunciation dictionary travels in the manifest so the receiving
+        # machine narrates with the same readings; older versions ignore it.
+        "pronunciation": [
+            {
+                "word": str(e.get("word", ""))[:12],
+                "reading": str(e.get("reading", ""))[:40],
+                "pinyin": str(e.get("pinyin", ""))[:40],
+            }
+            for e in (pronunciation or [])
+            if isinstance(e, dict)
+        ][:500],
         "project_sha256": hashlib.sha256(project_raw).hexdigest(),
         "assets": [
             {
@@ -315,8 +326,10 @@ def import_package(src, library):
             scene["recording"] = remap[scene["recording"]]
     for key in ("id", "movie", "cuts"):
         project.pop(key, None)
+    carried = manifest.get("pronunciation")
     return {
         "project": project,
         "assets": sum(1 for e in listed if e["kind"] != "tts"),
         "tts": tts_count,
+        "pronunciation": carried if isinstance(carried, list) else [],
     }

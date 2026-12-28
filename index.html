@@ -66,6 +66,13 @@
 <label>语速<select id="speed"><option value="0.85">舒缓 · 0.85×</option><option value="1" selected>自然 · 1.0×</option><option value="1.15">轻快 · 1.15×</option></select></label>
 <button class="soft wide" id="listen"><i data-i="head"></i>试听当前镜头</button><audio id="audio" hidden controls></audio>
 <p class="mini" id="voiceTip"></p>
+<details id="pronBox"><summary>发音纠正词典 <small id="pronCount"></small></summary>
+<p class="mini">多音字和专有名词读错时，在这里纠正。读法可填同音字（如「重复」填「虫复」），也可填拼音（如 chong2 fu4 或 chóng fù，保存时自动换算成同音字）。本地、微软、DeepSeek 和双人音色都适用；字幕仍显示原文。建议读法与原词字数相同，字幕时间更准。</p>
+<div id="pronList"></div>
+<div class="row"><input id="pronWord" maxlength="12" placeholder="词，如 重复" aria-label="要纠正的词"><input id="pronReading" maxlength="40" placeholder="读法，如 虫复 或 chong2 fu4" aria-label="读法"><button class="soft" id="pronAdd">添加</button></div>
+<div class="row"><button class="primary" id="pronSave">保存词典</button><button class="light" id="pronReset">恢复默认</button></div>
+<p class="mini">点条目旁的「试听」可用当前音色听这个词（无配音/英语时用本地女声；试听按已保存的词典，改完先保存）。词典保存在本机，导出项目包时会随包带走，导入时合并、不覆盖你已有的条目。</p>
+</details>
 <label class="toggle">画面字幕<input id="captions" type="checkbox" checked></label>
 <label class="toggle">双语字幕<input id="bilingual" type="checkbox"></label>
 <button id="translate" class="soft wide" hidden>DeepSeek 翻译全部旁白</button>

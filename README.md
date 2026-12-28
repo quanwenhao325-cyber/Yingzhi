@@ -35,6 +35,7 @@
 - 点击缩略图选中分镜。可编辑标题、中文旁白、译文、图解关键词和镜尾停留时间。拖拽或点左右箭头排序。修改会使旧预览失效，再次生成可播放新版本。
 - 分镜下方有「证据核对」：展开后逐镜查看引用来源的标题、出处链接，以及来源原文中与旁白最相关的句子（重叠词高亮）。判定分五类：无引用、旁白数字在来源中找不到、或与原文重叠很低且关键词无命中的分镜标为「需核对」；数字均有据、关键词有命中但重叠低的改写句标为「弱对应请抽查」；引用来源与旁白语言不同（如英文资料写中文稿）标为「无法自动核对」，不计入需核对，请对照原文人工确认；开场提问镜无事实论断，不计警告（含数字的疑问句仍核对）。按钮旁分别显示各类镜数。重叠只说明旁白与原文的文字对应程度，不证明论断为真；改写过的旁白仍请逐镜核实。
 - 「声音」支持本地女声、微软在线中文音色、双人、英语、静音和 DeepSeek 两种音色。双人模式可逐镜指定角色。打开双语字幕后可自己填译文，或让 DeepSeek 翻译。英文配音需完整英文稿。支持随镜配乐与独立的转场提示音。
+- **发音纠正词典**在「声音」面板里展开编辑：多音字或专有名词读错时，加一条「词 → 读法」。读法可填同音字（如「重复」填「虫复」），也可填拼音（如 `chong2 fu4` 或 `chóng fù`，按音节加空格并标声调，保存时自动换算成同音字）。本地女声、微软在线音色、DeepSeek 音色和双人模式都适用：合成前统一替换，试听与渲染一致；英文旁白、静音和本地原声不改。字幕、讲稿和导出文案始终显示原文。内置一份科普常见易错词默认词典（重复/重要、行长/银行、音乐、朝向/朝代、伽马、铯、钚、氦、帧率、分辨率等元素与多音字），可逐条改删，也可一键恢复默认。各引擎都不接受拼音或音素标注（本地 MeloTTS、微软 edge-tts、DeepSeek 配音接口均为纯文本），所以拼音读法统一换算成同音字再合成；建议读法与原词字数相同，字幕词级时间更准。词典保存在本机 `.library/pronunciation.json`，重启保留；导出项目包时随包带走，导入时合并到本机词典且不覆盖已有条目。改词典后配音缓存按新读法重新匹配，不会复用旧错误发音的缓存。
 - 「画面」提供图解、画风、画幅、清晰度和卡通讲解员。黑洞、飞机、月相等为专属动画，其他内容可以按镜头交替使用实拍照片和图解。可编辑流程、关联、对比、波动和重点图。选择适合内容的图解，检查画面有没有误导。竖屏和方形在独立画布排版。
 - 「素材」允许导入不超过 50 MB 的自有图片或 MP4、MOV、WebM。视频静音取前 15 秒并循环。Wikimedia Commons 检索优先用英文名，例如 aurora。仅列出元数据标为 CC0 或公有领域且有适合分辨率的片段，使用前请核对原始页面。部分网络可能无法访问。
 - 可选的「生成 AI 插画」需要另外配置图像服务。启动前给本地进程传入 `YINGZHI_IMAGE_URL`（完整 HTTPS 图片生成端点）、`YINGZHI_IMAGE_KEY` 和 `YINGZHI_IMAGE_MODEL`。接口须支持 POST JSON 的 model、prompt、size、n 字段和 data[0].b64_json 响应。未连接时可导入自己生成的插图。不要把 DeepSeek 密钥填给其他服务。
@@ -82,7 +83,7 @@
 
 ## 开发与版本
 
-`.venv/bin/python -m unittest` 运行本地测试。安装了 Node.js 时会一并执行前端自动保存测试，也可用 `node --test test_autosave.js test_evidence.js test_package.js` 单独运行，无需安装 npm 包。服务和网页入口为 app.py、index.html、lab.js、style.css。research.py 负责编排检索和模型调用，sources_cn.py 负责中文补充来源。art.py、visual.py、cosmos.py、film.py 和 photos.py 负责动画、摄影和配图，speech.py、score.py、render.py 和 media.py 负责声音、编码、片段和导出，project_package.py 负责 .yingzhi 项目包的打包、校验与导入。
+`.venv/bin/python -m unittest` 运行本地测试。安装了 Node.js 时会一并执行前端自动保存测试，也可用 `node --test test_autosave.js test_evidence.js test_package.js` 单独运行，无需安装 npm 包。服务和网页入口为 app.py、index.html、lab.js、style.css。research.py 负责编排检索和模型调用，sources_cn.py 负责中文补充来源。art.py、visual.py、cosmos.py、film.py 和 photos.py 负责动画、摄影和配图，speech.py、score.py、render.py 和 media.py 负责声音、编码、片段和导出，project_package.py 负责 .yingzhi 项目包的打包、校验与导入，pronunciation.py 负责发音纠正词典的存储、拼音换算与合成前替换。
 
 沿用 [Cinetic Studio](https://github.com/Leonxlnx/cinetic/tree/main/skills/cinetic-studio/scripts) 的 Stage 和 Motion，保留 [MIT 许可](core/LICENSE)。调整了 FFmpeg 路径和编码速度。未打包上游宣传素材。本地声音使用 [MeloTTS ONNX 量化模型](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en) 和 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)，见 [模型许可](melo/LICENSE)。在线语音通过 [edge-tts](https://github.com/rany2/edge-tts) 调用，网络或上游服务变化时可改用离线方案。
 
