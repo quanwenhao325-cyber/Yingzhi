@@ -1,5 +1,5 @@
 from pathlib import Path
-import re, tempfile, subprocess, wave, bisect
+import hashlib, json, os, re, tempfile, subprocess, wave, bisect
 from functools import lru_cache
 import numpy as np
 import skia as sk
@@ -7,6 +7,7 @@ from art import draw, size
 import speech, media, film
 from core import stage
 from story import check
+from render_jobs import RenderCancelled
 import imageio_ffmpeg
 
 ROOT = Path(__file__).resolve().parent
@@ -50,18 +51,117 @@ def soundtrack(d, progress):
     return speech.build(d, progress, FPS)
 
 
-def generate(d, output, progress=lambda *_: None):
+_CODE = (
+    "render.py",
+    "art.py",
+    "visual.py",
+    "cosmos.py",
+    "film.py",
+    "media.py",
+    "speech.py",
+    "score.py",
+    "story.py",
+    "photos.py",
+)
+
+
+def _inputs(d):
+    """Files whose contents decide the picture; hashed into the chunk cache."""
+    paths = [ROOT / name for name in _CODE if (ROOT / name).is_file()]
+    ids = set(re.findall(r"[0-9a-f]{32}", json.dumps(d, ensure_ascii=False)))
+    for key in ids:
+        for suffix in (".jpg", ".wav"):
+            asset = media.folder / (key + suffix)
+            if asset.is_file():
+                paths.append(asset)
+    return paths
+
+
+def _code_stamp():
+    h = hashlib.sha256()
+    for name in ("render.py", "speech.py", "score.py"):
+        h.update((ROOT / name).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def _soundtrack_cached(d, progress, cache, revision):
+    """Reuse a finished soundtrack from the revision cache when intact."""
+    meta_path = cache / "soundtrack.json"
+    wav_path = cache / "voice.wav"
+    if meta_path.is_file() and wav_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("revision") == revision and meta.get("code") == _code_stamp():
+                with wave.open(str(wav_path), "rb") as w:
+                    frames = w.readframes(w.getnframes())
+                    rate = w.getframerate()
+                audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32767
+                if rate == SR and len(audio):
+                    progress(29, "复用已合成音轨")
+                    return audio, meta["cuts"], [tuple(s) for s in meta["subs"]]
+        except Exception:
+            pass
+    audio, cuts, subs = soundtrack(d, progress)
+    try:
+        tmp = cache / "voice.tmp.wav"
+        with wave.open(str(tmp), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(SR)
+            w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+        os.replace(tmp, wav_path)
+        meta_tmp = cache / "soundtrack.tmp.json"
+        meta_tmp.write_text(
+            json.dumps(
+                {
+                    "revision": revision,
+                    "code": _code_stamp(),
+                    "cuts": cuts,
+                    "subs": subs,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(meta_tmp, meta_path)
+    except Exception:
+        pass
+    return audio, cuts, subs
+
+
+def generate(
+    d,
+    output,
+    progress=lambda *_: None,
+    cache=None,
+    revision="",
+    cancelled=lambda: False,
+):
     check(d)
     output = Path(output)
     width = d.get("width", 1920)
     if width not in (1280, 1920) or d.get("speed", 1) not in (0.85, 1, 1.15):
         raise ValueError("请检查画质和语速。")
     outw, outh = size(d, width)
+    cache = Path(cache) if cache else None
+    if cache:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def report(p, msg):
+        if cancelled():
+            raise RenderCancelled("渲染已取消")
+        progress(p, msg)
+
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         root = Path(temp)
         wav = root / "voice.wav"
         picture = root / "frames.mp4"
-        audio, cuts, subs = soundtrack(d, progress)
+        if cache and revision:
+            audio, cuts, subs = _soundtrack_cached(d, report, cache, revision)
+        else:
+            audio, cuts, subs = soundtrack(d, report)
+        if cancelled():
+            raise RenderCancelled("渲染已取消")
         with wave.open(str(wav), "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
@@ -104,7 +204,7 @@ def generate(d, output, progress=lambda *_: None):
             )
 
         def update(frame):
-            progress(
+            report(
                 30 + int(66 * frame / cuts[-1]),
                 "绘制动画 · "
                 + str(bisect.bisect_right(cuts, frame))
@@ -112,7 +212,9 @@ def generate(d, output, progress=lambda *_: None):
                 + str(len(cuts) - 1),
             )
 
-        stage.render(
+        if cancelled():
+            raise RenderCancelled("渲染已取消")
+        parts = stage.render(
             scene,
             picture,
             cuts[-1] / FPS,
@@ -123,8 +225,16 @@ def generate(d, output, progress=lambda *_: None):
             threads=5,
             crf=18,
             check=update,
+            cache=cache,
+            inputs=_inputs(d) if cache else (),
+            revision=revision,
+            chunk=120,
         )
-        progress(97, "合成音轨与字幕")
+        if cancelled():
+            raise RenderCancelled("渲染已取消")
+        reused = sum(1 for _, _, state in parts or [] if state == "reused")
+        note = f"（复用已完成片段 {reused}/{len(parts)}）" if reused else ""
+        progress(97, "合成音轨与字幕" + note)
         cmd = [
             imageio_ffmpeg.get_ffmpeg_exe(),
             "-v",
@@ -165,6 +275,8 @@ def generate(d, output, progress=lambda *_: None):
             ],
             check=True,
         )
+        if cancelled():
+            raise RenderCancelled("渲染已取消")
         (root / "audio.m4a").replace(output.with_suffix(".m4a"))
         (root / "final.mp4").replace(output)
         return [i / FPS for i in cuts]

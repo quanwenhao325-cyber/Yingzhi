@@ -406,7 +406,7 @@ function requestData() {
 
 function lock(on) {
     busy = on
-    all('#home button,#home select,#home textarea,#home input,#desk input:not([type=range]),#desk select,#desk textarea,#desk button:not(#full,#mute,#play),#library button,#learn button,#send,#settings').forEach(el => el.disabled = on)
+    all('#home button,#home select,#home textarea,#home input,#desk input:not([type=range]),#desk select,#desk textarea,#desk button:not(#full,#mute,#play,#cancelRender,#resumeRender),#library button,#learn button,#send,#settings').forEach(el => el.disabled = on)
     $('homeProgress').hidden = !on
     $('undo').disabled = on || !drafts.steps.length
     if (!on)
@@ -1088,44 +1088,108 @@ handle('translate', async () => {
 function validate() {
     if (!d.topic.trim() || d.scenes.some(s => !s.title.trim() || !s.text.trim())) throw Error('请补全作品名称、分镜标题和旁白。')
 }
-async function render() {
-    if (busy) return
-    validate()
-    if ((d.bilingual || d.speaker === 'english') && d.scenes.some(s => !s.en?.trim())) throw Error('请先补全英文字幕或点击翻译。')
+let currentJob = null,
+    pendingJob = null
+
+function showJobNotice(job) {
+    pendingJob = job
+    const box = $('jobNotice')
+    if (!job) {
+        box.hidden = true
+        return
+    }
+    box.hidden = false
+    box.firstChild.textContent = '《' + (job.topic || '未命名作品') + '》' + job.message + '（' + (job.progress || 0) + '%）'
+    $('resumeRender').textContent = job.status === 'running' ? '查看渲染进度' : '继续渲染（复用已完成片段）'
+}
+async function pollJob(id) {
+    while (true) {
+        const r = await api('job/' + id)
+        if (r.status === 'error') throw Error(r.error || '生成失败，请检查配置和磁盘空间。')
+        $('progress').querySelector('progress').value = r.progress || 0;
+        $('progress').querySelector('p').textContent = r.message + ' · ' + (r.progress || 0) + '%'
+        if (r.status === 'done') {
+            d.movie = id;
+            d.cuts = r.cuts;
+            at = 0;
+            const saved = drafts.save()
+            editor();
+            showJobNotice(null)
+            if (saved) notify('成片已保存到作品库，可以播放或导出。');
+            return
+        }
+        if (r.status === 'cancelled' || r.status === 'interrupted') {
+            showJobNotice(r)
+            notify(r.message)
+            return
+        }
+        await new Promise(ok => setTimeout(ok, 650))
+    }
+}
+async function watchJob(id) {
+    currentJob = id
     lock(true);
     $('audio').pause();
     movie.pause()
     $('progress').hidden = false;
-    $('progress').firstChild.value = 0;
-    $('progress').lastChild.textContent = '准备开始'
+    $('cancelRender').hidden = false
     $('render').lastChild.textContent = '正在合成…'
     try {
-        const j = await api('render', {
-            project: d
-        })
-        while (true) {
-            const r = await api('job/' + j.id)
-            if (r.error) throw Error(r.error)
-            $('progress').firstChild.value = r.progress;
-            $('progress').lastChild.textContent = r.message + ' · ' + r.progress + '%'
-            if (r.progress === 100) {
-                d.movie = j.id;
-                d.cuts = r.cuts;
-                at = 0;
-                const saved = drafts.save()
-                editor();
-                if (saved) notify('成片已保存到作品库，可以播放或导出。');
-                break
-            }
-            await new Promise(ok => setTimeout(ok, 650))
-        }
+        await pollJob(id)
     } finally {
+        currentJob = null
         lock(false);
         $('progress').hidden = true;
         $('render').lastChild.textContent = '生成视频'
     }
 }
+async function render() {
+    if (busy) return
+    validate()
+    if ((d.bilingual || d.speaker === 'english') && d.scenes.some(s => !s.en?.trim())) throw Error('请先补全英文字幕或点击翻译。')
+    showJobNotice(null)
+    $('progress').querySelector('progress').value = 0;
+    $('progress').querySelector('p').textContent = '准备开始'
+    const j = await api('render', {
+        project: d
+    })
+    await watchJob(j.id)
+}
 handle('render', render)
+handle('cancelRender', async () => {
+    if (!currentJob) return
+    $('cancelRender').hidden = true
+    await api('job/' + currentJob + '/cancel', {})
+    notify('正在取消渲染，已完成片段会保留。')
+})
+handle('resumeRender', async () => {
+    if (!pendingJob || busy) return
+    const job = pendingJob
+    if (job.status === 'running') {
+        showJobNotice(null)
+        await watchJob(job.id)
+        return
+    }
+    const r = await api('job/' + job.id + '/resume', {})
+    if (r.project && r.project.topic !== d.topic) install(r.project)
+    showJobNotice(null)
+    if (r.status === 'done') {
+        d.movie = job.id;
+        d.cuts = r.cuts;
+        drafts.save()
+        editor();
+        notify('成片已保存到作品库，可以播放或导出。');
+        return
+    }
+    await watchJob(job.id)
+})
+async function checkJobs() {
+    try {
+        const r = await api('jobs')
+        const job = (r.jobs || []).find(j => ['running', 'interrupted', 'cancelled'].includes(j.status))
+        if (job) showJobNotice(job)
+    } catch {}
+}
 handle('play', async () => {
     if (!d.movie) return;
     if (movie.paused) {
@@ -1707,5 +1771,6 @@ async function boot() {
     else install(config.featured || config.lessons.hole)
     if ((restored && last.open) || location.hash === '#studio') show('desk')
     gallery()
+    checkJobs()
 }
 boot().catch(e => notify('启动失败 · ' + e.message))

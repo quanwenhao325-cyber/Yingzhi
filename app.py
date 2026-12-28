@@ -1,17 +1,20 @@
 """Local-only Cinetic Lab server."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os, json, sys, threading, webbrowser, re, io, uuid
+import os, json, sys, threading, time, webbrowser, re, io, uuid
 from urllib.parse import urlsplit
 from story import BOOK, preset, check
 from render import ROOT, generate
+from render_jobs import JobStore, RenderCancelled, revision, summary
 from art import draw, sk
 import research, media, speech, cosmos, score, photos
 import pypdf
 
-jobs = {}
-guard = threading.Lock()
 dest = media.folder
+store = JobStore(dest)
+store.recover()
+active = {}  # key -> {"job": dict, "cancel": threading.Event}
+guard = threading.Lock()
 
 
 def lessons():
@@ -28,18 +31,96 @@ def lessons():
     return result
 
 
+def _update(key, **fields):
+    entry = active.get(key)
+    if entry:
+        entry["job"].update(fields, updated=time.time())
+        store.save(entry["job"])
+        return entry["job"]
+    job = store.load(key)
+    if job:
+        job.update(fields, updated=time.time())
+        store.save(job)
+    return job
+
+
 def run(key, project):
+    entry = active[key]
+    job = entry["job"]
+    last = [0.0]
+
     def report(p, msg):
-        jobs[key] = {"progress": p, "message": msg}
+        job["progress"] = p
+        job["message"] = msg
+        now = time.time()
+        if now - last[0] >= 1:
+            last[0] = now
+            _update(key)
 
     try:
-        cuts = generate(project, dest / (key + ".mp4"), report)
-        jobs[key] = {"progress": 100, "message": "已生成", "cuts": cuts}
+        _update(key, status="running", message="初始化本地引擎", error=None)
+        cuts = generate(
+            project,
+            dest / (key + ".mp4"),
+            report,
+            cache=store.cache_dir(job["revision"]),
+            revision=job["revision"],
+            cancelled=entry["cancel"].is_set,
+        )
+        if entry["cancel"].is_set():
+            raise RenderCancelled("渲染已取消")
+        _update(
+            key,
+            status="done",
+            progress=100,
+            message="已生成",
+            cuts=cuts,
+            result=key + ".mp4",
+            error=None,
+        )
+        store.prune_cache(keep=5, protected=store.protected_revisions())
     except Exception as e:
-        pass
-        jobs[key] = {"error": str(e)[:180] or "生成失败，请检查配置和磁盘空间。"}
+        if entry["cancel"].is_set() or isinstance(e, RenderCancelled):
+            _update(
+                key,
+                status="cancelled",
+                message="渲染已取消，已完成片段已保留，可继续渲染",
+                error=None,
+            )
+        else:
+            _update(
+                key,
+                status="error",
+                message="生成失败",
+                error=str(e)[:180] or "生成失败，请检查配置和磁盘空间。",
+            )
     finally:
+        active.pop(key, None)
         guard.release()
+
+
+def start_job(project, key=None):
+    """Start (or resume) a render. Caller must hold ``guard``."""
+    key = key or uuid.uuid4().hex
+    job = store.load(key) or {}
+    job.update(
+        id=key,
+        status="running",
+        progress=job.get("progress", 0) if key else 0,
+        message="初始化本地引擎",
+        topic=str(project.get("topic", ""))[:160],
+        revision=revision(project),
+        project=project,
+        created=job.get("created") or time.time(),
+        updated=time.time(),
+        error=None,
+    )
+    if job["progress"] >= 100:
+        job["progress"] = 0
+    store.save(job)
+    active[key] = {"job": job, "cancel": threading.Event()}
+    threading.Thread(target=run, args=(key, project), daemon=True).start()
+    return job
 
 
 def get_pdf(data):
@@ -142,8 +223,17 @@ class Web(BaseHTTPRequestHandler):
                 )
             if path == "/status":
                 return self.send(research.status())
+            if path == "/jobs":
+                return self.send(
+                    {"jobs": [summary(j) for j in store.list()]}
+                )
             if path.startswith("/job/"):
-                return self.send(jobs.get(path[5:], {"error": "任务已过期"}))
+                key = path[5:]
+                entry = active.get(key)
+                job = entry["job"] if entry else store.load(key)
+                if not job:
+                    return self.send({"error": "没有找到这个渲染任务。"})
+                return self.send(summary(job))
             if re.fullmatch(r"/media/(hole|flight|[0-9a-f]{32})\.(mp4|srt|m4a)", path):
                 p = (
                     ROOT / "demo"
@@ -193,6 +283,43 @@ class Web(BaseHTTPRequestHandler):
                 return self.send(dict(id=media.import_clip(data["src"])))
             if self.path == "/illustrate":
                 return self.send(dict(id=media.illustrate(data["prompt"])))
+            job_action = re.fullmatch(r"/job/([0-9a-f]{32})/(cancel|resume)", self.path)
+            if job_action:
+                key, action = job_action.groups()
+                entry = active.get(key)
+                job = entry["job"] if entry else store.load(key)
+                if not job:
+                    raise ValueError("没有找到这个渲染任务。")
+                if action == "cancel":
+                    if entry:
+                        entry["cancel"].set()
+                        _update(key, message="正在取消渲染…")
+                    elif job["status"] in ("running", "interrupted"):
+                        job = _update(
+                            key,
+                            status="cancelled",
+                            message="渲染已取消，已完成片段已保留，可继续渲染",
+                            error=None,
+                        )
+                    return self.send(summary(job))
+                # resume
+                if job["status"] == "done":
+                    return self.send({**summary(job), "project": job.get("project")})
+                if entry:
+                    raise ValueError("这个任务正在渲染中。")
+                if not job.get("project"):
+                    raise ValueError("任务记录缺少项目内容，无法继续，请重新生成。")
+                if not guard.acquire(blocking=False):
+                    raise ValueError(
+                        "已有任务在渲染中，请等它完成或先取消它，再继续这个任务。"
+                    )
+                try:
+                    project = check(job["project"])
+                except Exception:
+                    guard.release()
+                    raise
+                job = start_job(project, key=key)
+                return self.send({**summary(job), "project": project})
             if self.path == "/listen":
                 if data.get("speed", 1) not in (0.85, 1, 1.15):
                     raise ValueError("语速超出范围。")
@@ -280,11 +407,15 @@ class Web(BaseHTTPRequestHandler):
                 return self.send(bytes(im.encodeToData(sk.kJPEG, 95)), "image/jpeg")
             if self.path == "/render":
                 if not guard.acquire(blocking=False):
-                    raise ValueError("已有任务在渲染，完成后再试。")
-                key = uuid.uuid4().hex
-                jobs[key] = {"progress": 0, "message": "初始化本地引擎"}
-                threading.Thread(target=run, args=(key, d), daemon=True).start()
-                return self.send({"id": key})
+                    raise ValueError(
+                        "已有任务在渲染中，请等它完成或先取消它，再开始新的渲染。"
+                    )
+                try:
+                    job = start_job(d)
+                except Exception:
+                    guard.release()
+                    raise
+                return self.send({"id": job["id"], "revision": job["revision"]})
             self.send_error(404)
         except (BrokenPipeError, ConnectionResetError):
             pass
