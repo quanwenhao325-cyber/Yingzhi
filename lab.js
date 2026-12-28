@@ -269,7 +269,9 @@ function status(state) {
     $('model').value = state.model;
     $('keyState').textContent = state.connected ? '已连接 · ' + state.model : '尚未连接，公开检索和内置样片可直接使用。'
     const u = state.usage
-    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符'
+    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符' +
+        (state.budget_yuan ? ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + ' / 上限 ¥' + state.budget_yuan.toFixed(2) : ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + '，未设上限')
+    if (state.budget_yuan !== undefined) $('budget').value = state.budget_yuan
     privacy()
 }
 handle('settings', async () => {
@@ -284,6 +286,7 @@ for (const id of ['forget', 'connect']) handle(id, async () => {
         status(await api('connect', {
             key: $('key').value,
             model: $('model').value,
+            budget_yuan: Number($('budget').value),
             clear
         }));
         $('engine').value = clear ? 'public' : 'deepseek';
@@ -294,6 +297,12 @@ for (const id of ['forget', 'connect']) handle(id, async () => {
         $('key').value = '';
         $(id).disabled = false
     }
+})
+handle('saveBudget', async () => {
+    status(await api('budget', {
+        budget_yuan: Number($('budget').value)
+    }));
+    notify('预算上限已保存。')
 })
 $('config').onclose = () => $('key').value = ''
 all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close())
@@ -561,6 +570,116 @@ function refLinks(s) {
     return (s.refs || []).map(n => d.sources[n - 1] ? link(d.sources[n - 1].url, '[' + n + ']') : '').join(' ')
 }
 
+// 证据核对：用中文二元组与英文词的重叠，找出与旁白最相关的来源原句。
+// 重叠低只表示“未找到直接对应的原文”，不证明论断为假，仍需人工核对。
+const EVIDENCE_LOW = 0.15
+
+function evidenceGrams(text) {
+    const grams = new Set()
+    for (const run of String(text ?? '').match(/[一-鿿]+/g) || []) {
+        if (run.length === 1) grams.add(run)
+        for (let i = 0; i + 1 < run.length; i++) grams.add(run.slice(i, i + 2))
+    }
+    for (const word of String(text ?? '').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) || [])
+        grams.add(word)
+    return grams
+}
+
+function bestEvidenceSentence(sceneText, sourceText) {
+    const grams = evidenceGrams(sceneText)
+    const sentences = (String(sourceText ?? '').match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [])
+        .map(s => s.trim()).filter(s => s.length >= 4)
+    let best = {
+        sentence: sentences[0] || String(sourceText ?? '').trim().slice(0, 200),
+        matched: new Set(),
+        score: 0
+    }
+    for (const sentence of sentences) {
+        const matched = new Set([...evidenceGrams(sentence)].filter(g => grams.has(g)))
+        const score = grams.size ? matched.size / grams.size : 0
+        if (matched.size > best.matched.size ||
+            (matched.size === best.matched.size && score > best.score))
+            best = {
+                sentence,
+                matched,
+                score
+            }
+    }
+    return best
+}
+
+function sceneEvidence(scene, sources) {
+    const refs = (scene.refs || []).filter(n => sources?.[n - 1])
+    if (!refs.length) return {
+        state: 'none',
+        score: 0,
+        items: []
+    }
+    const items = refs.map(n => ({
+        n,
+        source: sources[n - 1],
+        ...bestEvidenceSentence(scene.text, sources[n - 1].text)
+    }))
+    const score = Math.max(...items.map(item => item.score))
+    return {
+        state: score < EVIDENCE_LOW ? 'low' : 'ok',
+        score,
+        items
+    }
+}
+
+function highlightEvidence(sentence, matched) {
+    let html = ''
+    for (let i = 0; i < sentence.length;) {
+        const pair = sentence.slice(i, i + 2)
+        const word = /^[A-Za-z][A-Za-z0-9]{2,}/.exec(sentence.slice(i))?.[0]
+        if (pair.length === 2 && matched.has(pair)) {
+            html += '<mark>' + esc(pair) + '</mark>';
+            i += 2
+        } else if (word && matched.has(word.toLowerCase())) {
+            html += '<mark>' + esc(word) + '</mark>';
+            i += word.length
+        } else {
+            html += esc(sentence[i]);
+            i++
+        }
+    }
+    return html
+}
+
+function drawEvidence() {
+    if (!d) return
+    const checks = d.scenes.map(s => sceneEvidence(s, d.sources))
+    const risky = checks.filter(c => c.state !== 'ok').length
+    $('evidenceSummary').textContent = !d.sources?.length ?
+        '无联网引用，旁白需自行核实' :
+        risky ? '共 ' + d.scenes.length + ' 镜，' + risky + ' 镜需核对' :
+        '共 ' + d.scenes.length + ' 镜，均有引用且与原文有对应（仍请抽查）'
+    if ($('evidence').hidden) return
+    const scene = d.scenes[at],
+        check = checks[at]
+    const head = '<p class="mini">第 ' + pad(at + 1) + ' 镜 · ' + esc(scene.title) +
+        (scene.edited ? ' · 旁白已手动修改，请重新核实出处' : '') + '</p>'
+    if (check.state === 'none') {
+        fill($('evidence'), head + '<p class="evidence-warn">这一镜没有引用来源，论断无出处可核对。发布前请补充来源或删除未经核实的内容。</p>')
+        return
+    }
+    fill($('evidence'), head + check.items.map(item =>
+        '<div class="src"><small>[' + item.n + '] ' + esc(item.source.via || '原文') +
+        ' · 与旁白重叠 ' + Math.round(item.score * 100) + '%</small><br>' +
+        link(item.source.url, item.source.title || '未命名来源') +
+        '<p class="evidence-quote">' + highlightEvidence(item.sentence, item.matched) + '</p>' +
+        (item.score < EVIDENCE_LOW ?
+            '<p class="evidence-warn">与来源原文重叠很低，可能无直接依据，请人工核对这一镜的论断。</p>' : '') +
+        '</div>').join(''))
+}
+handle('evidenceToggle', () => {
+    const panel = $('evidence')
+    panel.hidden = !panel.hidden
+    $('evidenceToggle').setAttribute('aria-expanded', String(!panel.hidden))
+    drawEvidence()
+})
+
 function message(q, a) {
     let el = document.createElement('div');
     el.className = 'bubble';
@@ -760,6 +879,7 @@ function select(i) {
     $('hold').value = s.hold || 0
     $('role').value = s.role || (i % 2 ? 'answer' : 'ask')
     $('sceneSource').innerHTML = s.refs?.length ? '出处 ' + refLinks(s) : '自定义分镜'
+    drawEvidence()
     showRoll(s);
     showCue()
     $('audio').pause();
@@ -800,6 +920,7 @@ for (const [id, field] of Object.entries({
             d.caveat = '旁白已经手动修改，请重新核实出处。'
         }
         d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
+        if (id === 'script') drawEvidence()
         invalidate()
     }
 }

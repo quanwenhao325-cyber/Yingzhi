@@ -854,6 +854,28 @@ progress {
     cursor: pointer
 }
 
+#evidence {
+    margin-top: 6px
+}
+
+.evidence-quote {
+    line-height: 1.8;
+    cursor: default !important
+}
+
+.evidence-quote mark {
+    background: #fff3b8;
+    border-radius: 3px;
+    padding: 0 1px
+}
+
+.evidence-warn {
+    font-size: 12px;
+    color: #b3261e;
+    margin-top: 6px;
+    line-height: 1.7
+}
+
 #answer {
     padding: 30px
 }
