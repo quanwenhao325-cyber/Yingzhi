@@ -1,13 +1,13 @@
 """Local-only Cinetic Lab server."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os, json, sys, threading, time, webbrowser, re, io, uuid
+import os, json, sys, threading, time, webbrowser, re, io, uuid, tempfile
 from urllib.parse import urlsplit
 from story import BOOK, preset, check
 from render import ROOT, generate
 from render_jobs import JobStore, RenderCancelled, revision, summary
 from art import draw, sk
-import research, media, speech, cosmos, score, photos
+import research, media, speech, cosmos, score, photos, project_package
 import pypdf
 
 dest = media.folder
@@ -161,6 +161,21 @@ class Web(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_file(self, p, mime):
+        size = p.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(size))
+        self.end_headers()
+        with p.open("rb") as f:
+            while True:
+                block = f.read(512 * 1024)
+                if not block:
+                    break
+                self.wfile.write(block)
+
     def media(self, p):
         size = p.stat().st_size
         rg = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
@@ -258,6 +273,22 @@ class Web(BaseHTTPRequestHandler):
                 if raw[:4] == b"\x1aE\xdf\xa3" or raw[4:8] == b"ftyp":
                     return self.send(dict(id=media.video(raw)))
                 return self.send(dict(id=media.asset(raw)))
+            if self.path == "/package/import":
+                if not 0 < n <= project_package.MAX_PACKAGE:
+                    raise ValueError("项目包不能超过 512 MB。")
+                fd, name = tempfile.mkstemp(dir=dest, suffix=".yingzhi")
+                try:
+                    left = n
+                    with os.fdopen(fd, "wb") as f:
+                        while left:
+                            block = self.rfile.read(min(left, 512 * 1024))
+                            if not block:
+                                raise ValueError("项目包上传中断，请重试。")
+                            f.write(block)
+                            left -= len(block)
+                    return self.send(project_package.import_package(name, dest))
+                finally:
+                    os.unlink(name)
             if not 0 < n <= 12000000:
                 raise ValueError("文件不能超过 12 MB。")
             body = self.rfile.read(n)
@@ -333,6 +364,23 @@ class Web(BaseHTTPRequestHandler):
             d = check(data["project"])
             if d.get("theme", "深海蓝") not in ("深海蓝", "松石绿", "星云紫"):
                 raise ValueError("未知主题色。")
+            if self.path == "/package/export":
+                include_tts = data.get("include_tts") is True
+                fd, name = tempfile.mkstemp(dir=dest, suffix=".yingzhi")
+                os.close(fd)
+                try:
+                    project_package.export_package(
+                        d,
+                        dest,
+                        name,
+                        include_tts=include_tts,
+                        tts_files=speech.cache_files(d) if include_tts else (),
+                    )
+                    return self.send_file(
+                        dest / os.path.basename(name), "application/zip"
+                    )
+                finally:
+                    os.unlink(name)
             if self.path == "/photos":
                 j = data.get("index")
                 if j is not None and (type(j) != int or not 0 <= j < len(d["scenes"])):

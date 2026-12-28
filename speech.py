@@ -104,6 +104,29 @@ def _cached_take(voice, text, server_speed=None):
 natural.cache_clear = _cached_take.cache_clear
 
 
+def cache_files(d):
+    """Existing narration cache takes this project would reuse."""
+    speed = d.get("speed", 1)
+    found = []
+    for i, scene in enumerate(d.get("scenes", [])):
+        voice = voice_for(d, i)
+        text = scene.get("en") if voice == "english" else scene.get("text", "")
+        if not text:
+            continue
+        identity = (SR, voice, ONLINE.get(voice), text)
+        if voice in ONLINE:
+            identities = [(*identity, float(speed))]
+        elif voice in ("stella", "tide"):
+            identities = [identity, (*identity, 1.0)]
+        else:
+            continue
+        for item in identities:
+            path = media.folder / "tts" / (speech_cache.digest(item) + ".zip")
+            if path.is_file() and path not in found:
+                found.append(path)
+    return found
+
+
 def _synthesize(voice, text, speed):
     if voice in ONLINE:
         for attempt in range(2):
