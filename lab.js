@@ -571,8 +571,12 @@ function refLinks(s) {
 }
 
 // 证据核对：用中文二元组与英文词的重叠，找出与旁白最相关的来源原句。
-// 重叠低只表示“未找到直接对应的原文”，不证明论断为假，仍需人工核对。
+// 分类只说明文字对应程度，不证明论断为真：
+//   low/none 需核对（红色警告）；weak 弱对应请抽查；
+//   cross 跨语言无法自动核对；hook 开场提问无事实论断；ok 对应正常。
+// 旁白中的数字若在引用来源里找不到，无论重叠多高都保持需核对。
 const EVIDENCE_LOW = 0.15
+const EVIDENCE_STOP = new Set('的了是在和与或也都就而被把让从到对为有无不这那之其以于及等中上下里个们么呢吧啊'.split(''))
 
 function evidenceGrams(text) {
     const grams = new Set()
@@ -583,6 +587,30 @@ function evidenceGrams(text) {
     for (const word of String(text ?? '').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) || [])
         grams.add(word)
     return grams
+}
+
+function evidenceNumbers(text) {
+    // 只认阿拉伯数字（含小数、千分位、百分比）；中文数词歧义大，不参与判定。
+    const out = new Set()
+    for (const m of String(text ?? '').match(/\d[\d,]*(?:\.\d+)?%?/g) || []) {
+        const value = parseFloat(m.replace(/,/g, ''))
+        if (Number.isFinite(value)) out.add(String(value))
+    }
+    return out
+}
+
+function evidenceLang(text) {
+    const zh = (String(text ?? '').match(/[一-鿿]/g) || []).length
+    const latin = (String(text ?? '').match(/[A-Za-z]/g) || []).length
+    if (zh >= 4 && zh * 4 >= latin) return 'zh'
+    if (latin >= 20 && latin > zh * 8) return 'en'
+    return 'mixed'
+}
+
+function evidenceIsHook(scene) {
+    const text = String(scene.text ?? '')
+    if (evidenceNumbers(text).size) return false
+    return scene.role === 'ask' || /[？?]/.test(text)
 }
 
 function bestEvidenceSentence(sceneText, sourceText) {
@@ -610,21 +638,69 @@ function bestEvidenceSentence(sceneText, sourceText) {
 
 function sceneEvidence(scene, sources) {
     const refs = (scene.refs || []).filter(n => sources?.[n - 1])
+    const numbers = evidenceNumbers(scene.text)
+    if (evidenceIsHook(scene)) return {
+        state: 'hook',
+        score: 0,
+        items: refs.map(n => ({
+            n,
+            source: sources[n - 1],
+            ...bestEvidenceSentence(scene.text, sources[n - 1].text),
+            cross: evidenceLang(scene.text) !== 'mixed' &&
+                evidenceLang(sources[n - 1].text) !== 'mixed' &&
+                evidenceLang(scene.text) !== evidenceLang(sources[n - 1].text)
+        })),
+        missingNumbers: []
+    }
     if (!refs.length) return {
         state: 'none',
         score: 0,
-        items: []
+        items: [],
+        missingNumbers: [...numbers]
     }
-    const items = refs.map(n => ({
-        n,
-        source: sources[n - 1],
-        ...bestEvidenceSentence(scene.text, sources[n - 1].text)
-    }))
-    const score = Math.max(...items.map(item => item.score))
-    return {
-        state: score < EVIDENCE_LOW ? 'low' : 'ok',
+    const sceneLang = evidenceLang(scene.text)
+    const items = refs.map(n => {
+        const sourceLang = evidenceLang(sources[n - 1].text)
+        return {
+            n,
+            source: sources[n - 1],
+            ...bestEvidenceSentence(scene.text, sources[n - 1].text),
+            cross: sceneLang !== 'mixed' && sourceLang !== 'mixed' && sceneLang !== sourceLang
+        }
+    })
+    const sourceNumbers = new Set(items.flatMap(item => [...evidenceNumbers(item.source.text)]))
+    const missingNumbers = [...numbers].filter(n => !sourceNumbers.has(n))
+    const sameLang = items.filter(item => !item.cross)
+    const score = sameLang.length ? Math.max(...sameLang.map(item => item.score)) : 0
+    if (!sameLang.length) return {
+        state: 'cross',
         score,
-        items
+        items,
+        missingNumbers
+    }
+    if (missingNumbers.length) return {
+        state: 'low',
+        score,
+        items,
+        missingNumbers
+    }
+    if (score >= EVIDENCE_LOW) return {
+        state: 'ok',
+        score,
+        items,
+        missingNumbers
+    }
+    // 改写句降级：数字全部有据，且实词（去停用字二元组）在来源中有一定命中。
+    const grams = evidenceGrams(scene.text)
+    const sourceGrams = new Set(sameLang.flatMap(item => [...evidenceGrams(item.source.text)]))
+    const hits = [...grams].filter(g =>
+        sourceGrams.has(g) && ![...g].every(ch => EVIDENCE_STOP.has(ch))).length
+    return {
+        state: hits >= 3 && score >= 0.05 ? 'weak' : 'low',
+        score,
+        items,
+        missingNumbers,
+        hits
     }
 }
 
@@ -650,27 +726,41 @@ function highlightEvidence(sentence, matched) {
 function drawEvidence() {
     if (!d) return
     const checks = d.scenes.map(s => sceneEvidence(s, d.sources))
-    const risky = checks.filter(c => c.state !== 'ok').length
+    const count = state => checks.filter(c => c.state === state).length
+    const risky = count('low') + count('none')
+    const parts = ['共 ' + d.scenes.length + ' 镜']
+    if (risky) parts.push(risky + ' 镜需核对')
+    if (count('weak')) parts.push(count('weak') + ' 镜弱对应请抽查')
+    if (count('cross')) parts.push(count('cross') + ' 镜无法自动核对')
     $('evidenceSummary').textContent = !d.sources?.length ?
         '无联网引用，旁白需自行核实' :
-        risky ? '共 ' + d.scenes.length + ' 镜，' + risky + ' 镜需核对' :
+        parts.length > 1 ? parts.join('，') :
         '共 ' + d.scenes.length + ' 镜，均有引用且与原文有对应（仍请抽查）'
     if ($('evidence').hidden) return
     const scene = d.scenes[at],
         check = checks[at]
     const head = '<p class="mini">第 ' + pad(at + 1) + ' 镜 · ' + esc(scene.title) +
         (scene.edited ? ' · 旁白已手动修改，请重新核实出处' : '') + '</p>'
+    const banner = {
+        hook: '<p class="evidence-note">开场提问，无事实论断，不计入需核对。</p>',
+        cross: '<p class="evidence-note">引用来源与旁白语言不同，无法自动比对重叠，不计入需核对；请对照下方原文人工确认。' +
+            (check.missingNumbers?.length ? '旁白数字 ' + check.missingNumbers.join('、') + ' 未在来源中找到，请重点核对。' : '') + '</p>',
+        weak: '<p class="evidence-note">与原文重叠较低，但旁白数字均能在来源中找到、关键词有命中，属弱对应（多为改写），请抽查。</p>',
+        low: '<p class="evidence-warn">' + (check.missingNumbers?.length ?
+            '旁白数字 ' + check.missingNumbers.join('、') + ' 未在引用来源中找到，请人工核对这一镜的论断。' :
+            '与来源原文重叠很低，可能无直接依据，请人工核对这一镜的论断。') + '</p>',
+        ok: ''
+    }[check.state] || ''
     if (check.state === 'none') {
         fill($('evidence'), head + '<p class="evidence-warn">这一镜没有引用来源，论断无出处可核对。发布前请补充来源或删除未经核实的内容。</p>')
         return
     }
-    fill($('evidence'), head + check.items.map(item =>
+    fill($('evidence'), head + banner + check.items.map(item =>
         '<div class="src"><small>[' + item.n + '] ' + esc(item.source.via || '原文') +
-        ' · 与旁白重叠 ' + Math.round(item.score * 100) + '%</small><br>' +
+        (item.cross ? ' · 跨语言来源，无法自动比对' :
+            ' · 与旁白重叠 ' + Math.round(item.score * 100) + '%') + '</small><br>' +
         link(item.source.url, item.source.title || '未命名来源') +
         '<p class="evidence-quote">' + highlightEvidence(item.sentence, item.matched) + '</p>' +
-        (item.score < EVIDENCE_LOW ?
-            '<p class="evidence-warn">与来源原文重叠很低，可能无直接依据，请人工核对这一镜的论断。</p>' : '') +
         '</div>').join(''))
 }
 handle('evidenceToggle', () => {
