@@ -181,6 +181,8 @@ class Web(BaseHTTPRequestHandler):
             data = json.loads(body)
             if self.path == "/connect":
                 return self.send(research.connect(data))
+            if self.path == "/budget":
+                return self.send(research.set_budget(data))
             if self.path == "/plan":
                 return self.send(research.source_plan(data))
             if self.path == "/assist":

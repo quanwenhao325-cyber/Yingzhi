@@ -15,15 +15,102 @@ usage = Counter()
 lock = threading.Lock()
 cn = OpenCC("t2s")
 
+# 预算口径与前端费用预估一致（lab.js 的 privacy/estimate）：按高峰、未命中
+# 缓存粗算。价格为每百万 tokens 的人民币价（输入, 输出）；搜索每次约
+# ¥0.005；配音每个计费字符约 ¥0.0003。实际以服务商账单为准。
+PRICES = {"deepseek-flash": (2, 8), "deepseek-v4-pro": (9, 27)}
+SEARCH_YUAN = 0.005
+TTS_YUAN = 0.0003
+
+
+def _env_budget():
+    try:
+        return min(10000.0, max(0.0, float(os.getenv("YINGZHI_DEEPSEEK_BUDGET_YUAN", "5"))))
+    except ValueError:
+        return 5.0
+
+
+# 本次运行（进程）预算上限，单位元；0 表示不限制。重启服务后重新计数。
+BUDGET_YUAN = _env_budget()
+spent_yuan = 0.0  # 已结算的估算费用
+reserved_yuan = 0.0  # 已发出、尚未结算请求的预留估算，避免并发超支
+
 
 def status():
-    return dict(connected=bool(KEY), model=MODEL, usage=dict(usage))
+    with lock:
+        return dict(
+            connected=bool(KEY),
+            model=MODEL,
+            usage=dict(usage),
+            budget_yuan=BUDGET_YUAN,
+            spent_yuan=round(spent_yuan, 4),
+            reserved_yuan=round(reserved_yuan, 4),
+        )
+
+
+def set_budget(data):
+    global BUDGET_YUAN
+    value = data.get("budget_yuan")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("预算上限需填写数字，单位为元，0 表示不限制。")
+    if not 0 <= value <= 10000:
+        raise ValueError("预算上限需在 0 到 10000 元之间，0 表示不限制。")
+    with lock:
+        BUDGET_YUAN = round(float(value), 2)
+    return status()
+
+
+def _tts_chars(body):
+    return sum(2 if "一" <= x <= "鿿" else 1 for x in body.get("text", ""))
+
+
+def _estimate(path, body):
+    """付费请求发出前的保守费用预估（元）。免费请求返回 0。"""
+    if not body:
+        return 0.0
+    if "tts" in path:
+        return _tts_chars(body) * TTS_YUAN
+    if "tools/" in path:
+        return SEARCH_YUAN
+    if "chat/completions" in path:
+        price_in, price_out = PRICES.get(body.get("model"), PRICES[MODEL])
+        # 输入按每字约 1 token 保守估算，输出按 max_tokens 上限估算。
+        prompt = sum(len(str(m.get("content", ""))) for m in body.get("messages", []))
+        completion = body.get("max_tokens") or 4000
+        return (prompt * price_in + completion * price_out) / 1e6
+    return 0.0
+
+
+def _actual(path, body, data=None):
+    if "tts" in path:
+        return _tts_chars(body) * TTS_YUAN
+    if "tools/" in path:
+        return SEARCH_YUAN
+    if "chat/completions" in path and data:
+        price_in, price_out = PRICES.get(body.get("model"), PRICES[MODEL])
+        used = data.get("usage", {})
+        return (
+            used.get("prompt_tokens", 0) * price_in
+            + used.get("completion_tokens", 0) * price_out
+        ) / 1e6
+    return 0.0
 
 
 def request(path, body=None, key=None, timeout=90):
+    global spent_yuan, reserved_yuan
     key = KEY if key is None else key
     if not key:
         raise ValueError("请先在设置里连接 DeepSeek，或改用公开百科。")
+    estimate = _estimate(path, body)
+    with lock:
+        if BUDGET_YUAN and spent_yuan + reserved_yuan + estimate > BUDGET_YUAN:
+            raise ValueError(
+                f"已达到本次运行预算上限 ¥{BUDGET_YUAN:.2f}"
+                f"（已用及预留约 ¥{spent_yuan + reserved_yuan:.2f}，"
+                f"本次预估约 ¥{estimate:.2f}），未发出请求。"
+                "可在「模型设置」调高上限，或重启服务重新计数。"
+            )
+        reserved_yuan += estimate
     try:
         r = httpx.request(
             "POST" if body else "GET",
@@ -36,7 +123,9 @@ def request(path, body=None, key=None, timeout=90):
         r.raise_for_status()
         if "tts" in path:
             with lock:
-                usage["tts"] += sum(2 if "一" <= x <= "鿿" else 1 for x in body["text"])
+                usage["tts"] += _tts_chars(body)
+                spent_yuan += _actual(path, body)
+                reserved_yuan = max(0.0, reserved_yuan - estimate)
             return r.content
         data = r.json()
         with lock:
@@ -44,8 +133,12 @@ def request(path, body=None, key=None, timeout=90):
                 usage["search"] += 1
             for k in ["prompt_tokens", "completion_tokens"]:
                 usage[k] += data.get("usage", {}).get(k, 0)
+            spent_yuan += _actual(path, body, data)
+            reserved_yuan = max(0.0, reserved_yuan - estimate)
         return data
     except httpx.HTTPStatusError as e:
+        with lock:
+            reserved_yuan = max(0.0, reserved_yuan - estimate)
         code = e.response.status_code
         raise ValueError(
             {
@@ -55,11 +148,15 @@ def request(path, body=None, key=None, timeout=90):
             }.get(code, f"DeepSeek 返回 {code}，请检查模型或账号权限。")
         ) from None
     except Exception:
+        with lock:
+            reserved_yuan = max(0.0, reserved_yuan - estimate)
         raise ValueError("未能连接 DeepSeek，请检查网络后重试。") from None
 
 
 def connect(data):
     global KEY, MODEL
+    if "budget_yuan" in data:
+        set_budget(data)
     if data.get("clear"):
         KEY = ""
         return status()
