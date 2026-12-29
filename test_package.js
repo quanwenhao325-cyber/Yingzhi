@@ -34,3 +34,12 @@ test('导入重名作品自动加后缀，不覆盖现有草稿', () => {
         uniqueTopic('极光', ['极光', '极光（导入）', '极光（导入2）']),
         '极光（导入3）')
 })
+
+test('新建项目默认配音为豆包 Vivi', () => {
+    const context = loadEditor()
+    assert.equal(vm.runInContext('defaults.speaker', context), 'doubao')
+    assert.equal(
+        vm.runInContext("document.getElementById('defaultVoice').value", context),
+        'doubao'
+    )
+})

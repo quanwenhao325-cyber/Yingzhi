@@ -64,7 +64,10 @@ const movie = $('movie'),
     all = s => Array.from(document.querySelectorAll(s))
 const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'musicLevel', 'captions', 'bilingual', 'host', 'chime']
 const defaults = {
-    speaker: 'warm',
+    // 新建项目默认豆包 Vivi；已有草稿自带 speaker，install 时
+    // 用草稿值覆盖此默认，不会被强行改掉。未配置密钥/超预算/
+    // 调用失败时后端自动回退免费晓晓，不中断渲染。
+    speaker: 'doubao',
     ratio: '16:9',
     style: 'auto',
     speed: 1,
@@ -244,12 +247,15 @@ const voices = {
 for (const k of ['speaker', 'defaultVoice'])
     for (const [id, s] of Object.entries(voices))
         if (k === 'speaker' || id !== 'english') $(k).add(new Option(s, id))
+// 首页「默认配音」初始选中豆包 Vivi（新建项目用它；已有草稿
+// 打开时按草稿自己的 speaker 显示，不受此影响）。
+$('defaultVoice').value = 'doubao'
 
 function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
-    if (v.startsWith('doubao')) return '优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（计入预算上限）；未配置或失败时自动回退免费晓晓。'
+    if (v.startsWith('doubao')) return '新建项目默认豆包 Vivi。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；未配置、超预算或失败时自动回退免费晓晓。'
     return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
