@@ -112,7 +112,9 @@ class SpeechCacheTests(unittest.TestCase):
             slow, _ = speech.sentence("stella", "旧版配音。", 0.85)
             self.assertAlmostEqual(len(slow) / speech.SR, 1 / 0.85, delta=0.03)
             speech.natural.cache_clear()
-            audio, _ = speech_cache.get_or_create(self.cache, identity, self.fail)
+            audio, _ = speech_cache.get_or_create(
+                self.cache, (*identity, speech.STYLE), self.fail
+            )
             np.testing.assert_array_equal(audio, original)
 
     def test_legacy_fast_take_alone_is_not_an_original(self):
