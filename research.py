@@ -23,6 +23,21 @@ SEARCH_YUAN = 0.005
 TTS_YUAN = 0.0003
 
 
+def clean_title(title):
+    """Repair truncated question titles from the writer model.
+
+    Seen in production: 「颜色为分开」 (missing 何). A title of the form
+    X为<verb phrase> with no 何/什么/为什么 is almost always a dropped
+    interrogative; restore 何. Legitimate titles (为什么弯, 何为…) and
+    non-question titles pass through unchanged.
+    """
+    t = " ".join(str(title).split()).strip("。．. ")
+    m = re.match(r"^(.{1,8}?)为(?![何什])(\S{1,8})$", t)
+    if m and not re.search(r"何|什么|为什么|为何", t):
+        t = f"{m.group(1)}为何{m.group(2)}"
+    return t[:24]
+
+
 def _env_budget():
     try:
         return min(10000.0, max(0.0, float(os.getenv("YINGZHI_DEEPSEEK_BUDGET_YUAN", "5"))))
@@ -684,7 +699,7 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
         target = round(count * (step + 1) / total) - round(count * step / total)
         prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。比较数字前先统一单位、口径和时间再判断是否冲突：0.4 厘米就是 4 毫米，这不是冲突；换算后相同或接近的数字不得写成「说法不一」或「来源冲突」，caveat 里也不得重复这类伪冲突。只有统一单位后仍互相矛盾的数字，才指出冲突。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。旁白字数贴近目标：每镜中文旁白字数应接近给定的每镜中文目标字数（上下浮动不超过约两成），全片总字数贴近全片中文目标总字数，不要明显写短或写长；输出前逐镜自查字数，偏离太多的镜改写到接近目标。只输出如下 JSON，字段齐全：
 {"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
-每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
+每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。每镜 title 须是完整通顺的短语或问句，输出前逐镜朗读自查，不得漏字（如「颜色为何分开」不能写成「颜色为分开」）。给3道自测题。"""
         result = ai(
             prompt,
             dict(
@@ -714,7 +729,7 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
                 )
             scenes.append(
                 dict(
-                    title=str(s["title"])[:24],
+                    title=clean_title(s["title"]),
                     text=str(s["text"]),
                     refs=r,
                     en=str(s.get("en", ""))[:400],
