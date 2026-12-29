@@ -1,6 +1,8 @@
 """Yingzhi studio. Parametric drawings, diagram templates and format-safe layouts."""
 
 import random, re, film
+import cue_timeline
+import speech
 from functools import lru_cache
 from math import pi, sin, cos
 import numpy as np
@@ -215,7 +217,7 @@ def hole(c, i, p, t, cover=False):
         txt(c, "光路示意", 640, 363, 24, INK, True, "center")
 
 
-def diagram(c, s, t, p, style):
+def diagram(c, s, t, p, style, cue=None, portrait=False):
     labels = (
         s.get("labels")
         or [
@@ -262,7 +264,7 @@ def diagram(c, s, t, p, style):
         glow(c, hx, hy, 34, b, 0.8)
         circ(c, hx, hy, 7, INK)
         txt(c, labels[0], 640, 540, 32, a, True, "center")
-    elif kind == "orbit" or style == "3d":
+    elif kind == "orbit" or (style == "3d" and kind not in ("flow", "compare")):
         c.save()
         c.translate(640, 350)
         c.rotate(-12)
@@ -289,15 +291,41 @@ def diagram(c, s, t, p, style):
         if kind == "compare":
             labels = labels[:2]
         span = 1050 / len(labels)
-        # The highlighted node follows narration progress, so the diagram
-        # tells the viewer where in the explanation they are.
-        active = min(len(labels) - 1, int(p * len(labels)))
+        timed = cue and len(cue["steps"]) == len(labels)
+        if timed:
+            active, fraction = cue_timeline.step(cue, t)
+        else:
+            active = min(len(labels)-1, int(max(0, p) * len(labels)))
+            fraction = min(1, max(0, p*len(labels) - active))
+        if style == "clean":
+            b = "79e5d3"
+        if portrait:
+            # Portrait is drawn within a 1180-unit wide canvas. Stack the
+            # steps so the text stays readable rather than shrinking a row.
+            for j, label in enumerate(labels):
+                y = 360 + (j - (len(labels)-1)/2) * 314
+                reveal = j <= active or not timed
+                ink = b if j == active else a
+                dim = 1 if j == active else .62 if reveal else .25
+                if j:
+                    arrow(c, 640, y-198, 640, y-118, ink, dim, 6)
+                box(c, 186, y-98, 908, 196, 26, ink, .17 * dim)
+                box(c, 186, y-98, 908, 196, 26, ink, dim, 5 if j == active else 2)
+                circ(c, 292, y, 51, ink, dim)
+                txt(c, str(j+1), 292, y+16, 48, "112139", True, "center")
+                txt(c, label if reveal else "···", 706, y+22, 64, INK, True, "center", dim, 650)
+                fill = 1 if j < active else fraction if j == active else 0
+                box(c, 410, y+65, 600 * fill, 7, 3, b, .95)
+            return
         for j, l in enumerate(labels):
             x = 640 + (j - (len(labels) - 1) / 2) * span
             alpha = stage.arrive(t, 0.25 * j, 0.25 * j + 0.53)
             bob = 5 * sin(t * 1.6 + j * 2.1)
             lift = -10 if j == active else 0
-            dim = 1 if j == active else 0.62
+            pending = timed and j > active
+            dim = 1 if j == active else .28 if pending else .62
+            if pending:
+                l = "···"
             if j and kind == "flow":
                 arrow(c, x - span * 0.61, 355, x - span * 0.39, 355, b, alpha, 4)
                 # Energy dots stream along the connector toward the next node.
@@ -337,11 +365,7 @@ def diagram(c, s, t, p, style):
                 span * 0.65,
             )
             # Underline fills while this node is being narrated.
-            fill = (
-                min(1, max(0, p * len(labels) - j))
-                if kind == "flow"
-                else stage.arrive(t, 0.5 * j, 0.5 * j + 1)
-            )
+            fill = 1 if j < active else fraction if j == active else 0
             box(c, x - span * 0.25, 421 + bob + lift, span * 0.5 * fill, 4, 2, b, alpha)
         if kind == "compare" and len(labels) == 2:
             # Pulsing VS badge between the two sides.
@@ -433,7 +457,25 @@ def background(c, style, d):
         ground(c, d.get("theme", "深海蓝"))
 
 
-def diagram_insert_alpha(d, i, p, duration):
+def insert_eligible(d, i, duration):
+    s = d["scenes"][i]
+    return (i > 0 and duration >= 6.5 and
+            s.get("diagram") in ("flow", "compare", "orbit", "wave") and
+            len([x for x in s.get("labels", []) if str(x).strip()]) >= 2)
+
+
+def scene_cue(d, i, duration, track=None, has_media=False):
+    s = d["scenes"][i]
+    full = s.get("photos") or ((has_media or s.get("asset")) and not s.get("fit"))
+    insert = bool(full and insert_eligible(d, i, duration) and
+                  s.get("diagram") in ("flow", "compare") and d.get("kind") == "notes")
+    rewrite = str if d.get("speaker") in ("original", "english", "mute") else speech.synth_text
+    card = full or (d.get("kind") == "notes" and s.get("diagram") in ("flow", "compare"))
+    figure = film.key_number(s.get("text")) if card and duration >= 4 else ""
+    return cue_timeline.plan(s, track, duration, insert, figure, rewrite)
+
+
+def diagram_insert_alpha(d, i, p, duration, cue=None):
     """Opacity of the diagram insert inside a photo/AI scene, 0..1.
 
     Photo scenes used to suppress the diagram engine entirely, so a
@@ -443,13 +485,12 @@ def diagram_insert_alpha(d, i, p, duration):
     for the landing line. The hook scene stays photographic: the first
     seconds sell the subject, not the schema.
     """
-    s = d["scenes"][i]
-    if i == 0 or duration < 6.5:
+    if not insert_eligible(d, i, duration):
         return 0.0
-    if s.get("diagram") not in ("flow", "compare", "orbit", "wave"):
-        return 0.0
-    if len([x for x in s.get("labels", []) if str(x).strip()]) < 2:
-        return 0.0
+    if cue and cue["insert"] and (cue["mode"] != "even" or d["scenes"][i].get("cueShift")):
+        a, b = cue["window"]
+        t = p * duration
+        return max(0, min(1, 1 + (t-a)/.35, 1 + (b-t)/.35))
     start, end, fade = 0.40, 0.74, 0.07
     if p < start - fade or p > end + fade:
         return 0.0
@@ -472,10 +513,13 @@ def draw(
     breaks=None,
     caption_age=None,
     caption_span=None,
+    cue=None,
 ):
     k = d["kind"]
     s = d["scenes"][i]
     t = p * duration
+    if cue is None:
+        cue = scene_cue(d, i, duration, has_media=media is not None)
     idx = s.get("shot", i)
     w, h = size(d, width)
     surf = sk.Surface(w, h)
@@ -487,9 +531,9 @@ def draw(
     if s.get("photos") or (media is not None and not s.get("fit")):
         film.draw(
             c, d, i, p, ww, hh, duration, caption, cover, media, breaks,
-            host, level, caption_age, caption_span,
+            host, level, caption_age, caption_span, cue,
         )
-        alpha = 0.0 if cover else diagram_insert_alpha(d, i, p, duration)
+        alpha = 0.0 if cover else diagram_insert_alpha(d, i, p, duration, cue)
         if alpha > 0:
             # Same scene with the picture removed renders the diagram
             # path (background, diagram, title, caption, progress).
@@ -498,7 +542,7 @@ def draw(
             scenes[i].pop("asset", None)
             over = draw(
                 {**d, "scenes": scenes}, i, p, width, duration, caption,
-                cover, level, None, breaks, caption_age, caption_span,
+                cover, level, None, breaks, caption_age, caption_span, cue,
             )
             c.save()
             c.resetMatrix()
@@ -552,7 +596,7 @@ def draw(
             k
         ](c, idx, p, t)
     else:
-        diagram(c, s, t, p, style)
+        diagram(c, s, t, p, style, cue, fmt == "9:16")
     if d.get("host") and not cover:
         c.save()
         if long:
@@ -580,6 +624,8 @@ def draw(
             a=0.92,
         )
         return surf.makeImageSnapshot()
+    if d.get("kind") == "notes" and s.get("diagram") in ("flow", "compare"):
+        film.number_card(c, s, t, ww, hh, duration, GOLD, cue, diagram=True)
     subt = subtitle_lines(s["text"], 16 if long else 26)
     if caption is None:
         caption = subt[min(max(0, int(p * len(subt))), len(subt) - 1)]
@@ -609,7 +655,7 @@ def draw(
         INK,
         True,
         a=head,
-        maxw=ww * 0.89,
+        maxw=ww * (.58 if cue["figure"] and not long else .89),
     )
     box(c, ww * 0.053 + 2, title_y + 16, 76 * rule, 4, 2, GOLD, 0.95)
     if d.get("captions", True) and caption:

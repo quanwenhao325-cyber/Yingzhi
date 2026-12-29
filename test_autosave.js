@@ -256,3 +256,28 @@ test('相同快照正常保存并带回替代段记录', () => {
     assert.equal(completed.movie, 'movieA')
     assert.equal(completed.voiceWarnings[0].part, 2)
 })
+
+test('画面页区分词级、分句与估算时间', () => {
+    const {context} = loadEditor()
+    const describe = vm.runInContext('cueDescription',context)
+    const s = {diagram:'flow',labels:['收音','反相','叠加']}
+    const cue = {mode:'phrase',steps:[1,3.01,6.25]}
+    assert.match(describe(s,cue),/录音分句时间.*收音 1.00 秒.*叠加 6.25 秒/)
+    assert.match(describe(s,{...cue,mode:'even'}),/可见时长估算/)
+    assert.match(describe(s,{...cue,mode:'word'}),/词级时间/)
+    assert.equal(describe(s,null),'')
+})
+
+test('本镜微调限幅、可恢复自动，时间报告显示调整状态', () => {
+    const {context,element} = loadEditor()
+    vm.runInContext("d={scenes:[{diagram:'flow',labels:['收音']},{}]}; at=0; drafts.edit=()=>{}; invalidate=()=>{}",context)
+    const field = element('cueShift')
+    for (const [value,expected] of [['-0.2',-.2],['3',1],['-3',-1],['',0]]) {
+        field.oninput({target:{value}})
+        field.onchange()
+        assert.equal(field.value,expected)
+        const report = vm.runInContext("cueDescription(d.scenes[0],{mode:'phrase',steps:[1]})",context)
+        assert.equal(report.includes('微调'),Boolean(expected))
+    }
+    assert.equal(vm.runInContext("d.scenes.some(s=>'cueShift' in s)",context),false)
+})

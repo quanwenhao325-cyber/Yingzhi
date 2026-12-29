@@ -201,6 +201,9 @@ def check(d):
     for s in d["scenes"]:
         if not 0 <= float(s.get("hold", 0)) <= 12:
             raise ValueError("停留时间超出范围。")
+        shift = s.get("cueShift", 0)
+        if type(shift) not in (int, float) or not -1 <= shift <= 1:
+            raise ValueError("画面微调需在提前 1 秒和延后 1 秒之间。")
         if s.get("shot") not in (None, 99) and (
             not isinstance(s["shot"], int)
             or not 0 <= s["shot"] < (6 if d["kind"] == "hole" else 5)

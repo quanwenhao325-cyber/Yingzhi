@@ -13,6 +13,7 @@ from math import cos, pi, sin
 import skia as sk
 
 import photos
+import cue_timeline
 from speech import subtitle_lines
 from visual import box, circ, color, font, line, txt
 
@@ -102,6 +103,7 @@ def panorama(c, im, w, h, u, pic, reverse, freeze=False, motion=None):
         sk.Rect.MakeXYWH(left, top, aw, ah),
         sk.SamplingOptions(sk.FilterMode.kLinear),
     )
+    return left + aw*x, top + ah*y
 
 
 @lru_cache(maxsize=8)
@@ -238,7 +240,7 @@ def key_number(text):
     return max(with_unit or found, key=len)
 
 
-def annotate(c, s, pic, p, w, h, duration, accent):
+def annotate(c, s, pic, p, w, h, duration, accent, cue=None, point=None):
     """Point-at-it layer: focal ring + label leader, big key number.
 
     A moving still still reads as a slide; a pulsing ring on the focal
@@ -247,10 +249,17 @@ def annotate(c, s, pic, p, w, h, duration, accent):
     """
     t = p * duration
     labels = [str(x) for x in s.get("labels", []) if str(x).strip()]
-    if labels and duration >= 4:
-        active = min(len(labels) - 1, int(max(0.0, p) * len(labels)))
-        shown = arrive(t, 0.5, 1.1)
-        fx, fy = w * pic.get("x", 0.5), h * pic.get("y", 0.46)
+    if cue and cue["steps"]:
+        active, _ = cue_timeline.step(cue, t)
+    else:
+        active = min(len(labels)-1, int(max(0, p) * len(labels)))
+    # A crop default is not evidence of where the subject is. Only draw
+    # a pointer for an explicit focal point, projected through this frame.
+    if (0 <= active < len(labels) and duration >= 4 and w >= h and
+            point and "x" in pic and "y" in pic and not (cue and cue["insert"])):
+        start = cue["steps"][active] if cue and cue["steps"] else .5
+        shown = arrive(t, start, start+.25)
+        fx, fy = point
         r = 54 + 7 * sin(t * 2.6)
         circ(c, fx, fy, r, accent, 0.85 * shown, 3)
         circ(c, fx, fy, r + 14, accent, 0.30 * shown, 1.6)
@@ -266,19 +275,25 @@ def annotate(c, s, pic, p, w, h, duration, accent):
         box(c, cx, cy, cw, 52, 14, accent, 0.9 * shown, 1.8)
         txt(c, chip, cx + cw / 2, cy + 36, 26, "ffffff", True, "center",
             shown, cw - 24)
-    figure = key_number(s.get("text", ""))
-    if figure and duration >= 4:
-        shown = arrive(p * duration, duration * 0.30, duration * 0.30 + 0.6)
-        if shown > 0:
-            size = 74
-            fw = font(size, True).measureText(figure)
-            x = w - fw - 64
-            y = h * 0.20
-            box(c, x - 26, y - size - 14, fw + 52, size + 58, 18,
-                "071521", 0.55 * shown)
-            txt(c, "关键数字", x, y - size + 16, 20, accent, True,
-                a=shown)
-            txt(c, figure, x, y + 34, size, "ffffff", True, a=shown)
+    number_card(c, s, t, w, h, duration, accent, cue)
+
+
+def number_card(c, s, t, w, h, duration, accent, cue=None, diagram=False):
+    figure = cue["figure"] if cue else key_number(s.get("text", ""))
+    if not figure or duration < 4:
+        return
+    start = cue["number"] if cue else duration * .30
+    shown = arrive(t, start, start+.2) * (1-arrive(t, start+2.4, start+2.8))
+    if shown <= 0:
+        return
+    size = (40 if diagram else 62) if w < h else (46 if diagram else 70)
+    max_width = w * (.24 if diagram else .42)
+    fw = min(max_width, max(104, font(size, True).measureText(figure)))
+    x = w - fw - 64
+    y = h * (.102 if diagram and w < h else .16 if diagram else .20)
+    box(c, x - 26, y-size-14, fw+52, size+58, 18, "071521", .84*shown)
+    txt(c, "关键数字", x, y-size+16, 20, accent, True, a=shown)
+    txt(c, figure, x, y+34, size, "ffffff", True, a=shown, maxw=max_width)
 
 
 def draw(
@@ -297,6 +312,7 @@ def draw(
     level,
     caption_age=None,
     caption_span=None,
+    cue=None,
 ):
     s = d["scenes"][i]
     roll = s.get("photos") or [{}]
@@ -314,7 +330,7 @@ def draw(
     # only the cover/poster frame is frozen. The move cycles by scene and
     # insert, and its travel direction flips every full cycle.
     seq = i + j
-    panorama(
+    point = panorama(
         c, im, w, h, u, pic, (seq // len(MOTIONS)) % 2 == 1,
         freeze=cover, motion=seq,
     )
@@ -340,8 +356,8 @@ def draw(
     )
     # Texture sits under the words, so text stays crisp.
     texture(c, w, h, 0 if cover else t)
-    if not cover and not tall:
-        annotate(c, s, pic, p, w, h, duration, accent)
+    if not cover:
+        annotate(c, s, pic, p, w, h, duration, accent, cue, point)
     if cover:
         # A designed poster, distinct from the first scene: eyebrow,
         # accent rule, larger title and a scene-count meta line.
@@ -364,12 +380,16 @@ def draw(
         return
     # An opening question followed by short, timed facts. Clear the picture between ideas.
     labels = s.get("labels", [])
-    words = labels if s.get("phrases") else []
+    words = labels if s.get("phrases") and not (cue and cue["insert"]) else []
     headline = (
         words[j]
         if j < len(words)
         else (s["title"] if j == 0 or j > len(labels) else labels[j - 1])
     )
+    if cue and cue["steps"] and (cue["insert"] or cue["mode"] != "even"):
+        # A new photo may arrive before its keyword. Never reveal it early.
+        active, _ = cue_timeline.step(cue, t)
+        headline = labels[active] if 0 <= active < len(labels) and not cue["insert"] else s["title"]
     subtitle = "" if j == 0 else s["title"]
     if not subtitle or subtitle == headline:
         subtitle = "动物行为" if key in photos.PACK else "科学现场"
