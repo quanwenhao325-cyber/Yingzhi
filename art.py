@@ -236,6 +236,12 @@ def diagram(c, s, t, p, style):
         "3d": ("a59bff", "76eafa"),
     }.get(style, (AQUA, GOLD))
     a, b = theme
+    # Slow drifting dust behind every diagram: the frame should never be
+    # literally frozen while narration is still playing.
+    for j in range(26):
+        x = (j * 173 + t * (6 + j % 5 * 2)) % 1280
+        y = 120 + (j * 97) % 470 + 9 * sin(t * 0.7 + j)
+        circ(c, x, y, 1.6 + (j % 3), a, 0.10 + 0.05 * sin(t + j * 1.7))
     if kind == "wave":
         for j in range(7):
             pts = [
@@ -250,6 +256,11 @@ def diagram(c, s, t, p, style):
                 for x in range(130, 1151, 5)
             ]
             path(c, pts, b if j == 3 else a, 1 if j == 3 else 0.35, 3)
+        # A bright pulse travels the wave so the eye follows the signal.
+        hx = 130 + (t * 190) % 1020
+        hy = 348 + sin(hx * 0.014 - 3 * t + 0.66) * 90 * sin((hx - 130) / 1020 * pi) + 18
+        glow(c, hx, hy, 34, b, 0.8)
+        circ(c, hx, hy, 7, INK)
         txt(c, labels[0], 640, 540, 32, a, True, "center")
     elif kind == "orbit" or style == "3d":
         c.save()
@@ -278,37 +289,66 @@ def diagram(c, s, t, p, style):
         if kind == "compare":
             labels = labels[:2]
         span = 1050 / len(labels)
+        # The highlighted node follows narration progress, so the diagram
+        # tells the viewer where in the explanation they are.
+        active = min(len(labels) - 1, int(p * len(labels)))
         for j, l in enumerate(labels):
             x = 640 + (j - (len(labels) - 1) / 2) * span
             alpha = stage.arrive(t, 0.25 * j, 0.25 * j + 0.53)
+            bob = 5 * sin(t * 1.6 + j * 2.1)
+            lift = -10 if j == active else 0
+            dim = 1 if j == active else 0.62
             if j and kind == "flow":
                 arrow(c, x - span * 0.61, 355, x - span * 0.39, 355, b, alpha, 4)
-            box(c, x - span * 0.37, 257, span * 0.74, 193, 22, a, 0.105 * alpha)
-            box(c, x - span * 0.37, 257, span * 0.74, 193, 22, a, alpha * 0.6, 1.8)
-            circ(c, x, 307, 22, b, alpha)
-            txt(c, str(j + 1), x, 315, 24, "16223c", True, "center", alpha)
+                # Energy dots stream along the connector toward the next node.
+                for k in range(3):
+                    u = (t * 0.55 + k / 3) % 1
+                    circ(
+                        c,
+                        x - span * 0.61 + u * span * 0.22,
+                        355,
+                        4.5,
+                        INK,
+                        alpha * (0.35 + 0.65 * u),
+                    )
+            if j == active:
+                glow(c, x, 353 + bob + lift, span * 0.42, b, 0.35 * alpha)
+            box(
+                c, x - span * 0.37, 257 + bob + lift, span * 0.74, 193, 22,
+                a, (0.20 if j == active else 0.105) * alpha,
+            )
+            box(
+                c, x - span * 0.37, 257 + bob + lift, span * 0.74, 193, 22,
+                b if j == active else a, alpha * (0.95 if j == active else 0.45), 2.2,
+            )
+            pulse = 22 + (3.5 * sin(t * 3.2) if j == active else 0)
+            circ(c, x, 307 + bob + lift, pulse, b, alpha * dim)
+            txt(c, str(j + 1), x, 315 + bob + lift, 24, "16223c", True, "center", alpha)
             txt(
                 c,
                 l,
                 x,
-                388 + 16 * (1 - alpha),
-                31,
+                388 + bob + lift + 16 * (1 - alpha),
+                33 if j == active else 31,
                 INK,
                 True,
                 "center",
-                alpha,
+                alpha * dim,
                 span * 0.65,
             )
-            box(
-                c,
-                x - span * 0.25,
-                421,
-                span * 0.5 * stage.arrive(t, 0.5 * j, 0.5 * j + 1),
-                4,
-                2,
-                b,
-                alpha,
+            # Underline fills while this node is being narrated.
+            fill = (
+                min(1, max(0, p * len(labels) - j))
+                if kind == "flow"
+                else stage.arrive(t, 0.5 * j, 0.5 * j + 1)
             )
+            box(c, x - span * 0.25, 421 + bob + lift, span * 0.5 * fill, 4, 2, b, alpha)
+        if kind == "compare" and len(labels) == 2:
+            # Pulsing VS badge between the two sides.
+            r = 30 + 3 * sin(t * 2.6)
+            glow(c, 640, 353, 58, b, 0.5)
+            circ(c, 640, 353, r, b)
+            txt(c, "VS", 640, 362, 24, "16223c", True, "center")
     else:
         for j in range(7):
             circ(
@@ -320,7 +360,16 @@ def diagram(c, s, t, p, style):
                 0.23 * (1 - ((j * 31 + t * 32) % 216) / 216),
                 2,
             )
-        txt(c, labels[0], 640, 378, 60, INK, True, "center", 1, 980)
+        glow(c, 640, 354, 150 + 18 * sin(t * 1.8), b, 0.4)
+        for j in range(10):
+            ang = t * (0.5 + (j % 3) * 0.17) + j * pi / 5
+            r = 175 + 42 * sin(t * 0.9 + j * 1.3)
+            circ(c, 640 + r * cos(ang), 354 + r * 0.62 * sin(ang),
+                 3.5 + (j % 3), b, 0.75)
+        txt(
+            c, labels[0], 640, 378 + 4 * sin(t * 1.8),
+            60 + 2.5 * sin(t * 1.8), INK, True, "center", 1, 980,
+        )
 
 
 def host(c, t, level):
