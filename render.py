@@ -51,6 +51,15 @@ def soundtrack(d, progress):
     return speech.build(d, progress, FPS)
 
 
+def _write_wav(path, audio):
+    audio = np.asarray(audio, np.float32)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1 if audio.ndim == 1 else audio.shape[1])
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+
+
 _CODE = (
     "render.py",
     "art.py",
@@ -97,7 +106,10 @@ def _soundtrack_cached(d, progress, cache, revision):
                 with wave.open(str(wav_path), "rb") as w:
                     frames = w.readframes(w.getnframes())
                     rate = w.getframerate()
+                    channels = w.getnchannels()
                 audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32767
+                if channels > 1:
+                    audio = audio.reshape(-1, channels)
                 if rate == SR and len(audio):
                     progress(29, "复用已合成音轨")
                     return audio, meta["cuts"], [tuple(s) for s in meta["subs"]]
@@ -106,11 +118,7 @@ def _soundtrack_cached(d, progress, cache, revision):
     audio, cuts, subs = soundtrack(d, progress)
     try:
         tmp = cache / "voice.tmp.wav"
-        with wave.open(str(tmp), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SR)
-            w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+        _write_wav(tmp, audio)
         os.replace(tmp, wav_path)
         meta_tmp = cache / "soundtrack.tmp.json"
         meta_tmp.write_text(
@@ -164,11 +172,7 @@ def generate(
             audio, cuts, subs = soundtrack(d, report)
         if cancelled():
             raise RenderCancelled("渲染已取消")
-        with wave.open(str(wav), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SR)
-            w.writeframes((audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+        _write_wav(wav, audio)
         starts = [a for a, b, s in subs]
 
         changes = [

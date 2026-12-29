@@ -436,6 +436,7 @@ class Web(BaseHTTPRequestHandler):
                     ),
                     j,
                     j == len(d["scenes"]) - 1,
+                    total=len(d["scenes"]),
                 )
                 return self.send(
                     speech.raw_wav(a * float(d.get("musicLevel", 100)) / 50),

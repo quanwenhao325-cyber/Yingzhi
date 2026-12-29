@@ -110,8 +110,9 @@ class FilmTests(unittest.TestCase):
         for m in score.MOODS:
             x = score.phrase(m, score.SR * 3)
             self.assertTrue(np.isfinite(x).all())
-            self.assertEqual(x[0], 0)
-            self.assertEqual(x[-1], 0)
+            self.assertEqual(x.shape, (score.SR * 3, 2))
+            self.assertFalse(x[0].any())
+            self.assertFalse(x[-1].any())
             self.assertEqual(bool(x.any()), m != "quiet")
 
     def test_mix(self):

@@ -151,7 +151,7 @@ def polish(a, target_db=-18.5):
     matching voiced RMS keeps narration level from scene to scene.
     """
     a = np.asarray(a, np.float32).copy()
-    rms = _voiced_rms(a)
+    rms = _voiced_rms(a if a.ndim == 1 else a.mean(axis=1))
     if rms > 0:
         gain = min(3.0, max(0.5, 10 ** (target_db / 20) / rms))
         peak = np.max(np.abs(a))
@@ -161,6 +161,8 @@ def polish(a, target_db=-18.5):
     fade = min(int(0.006 * SR), len(a) // 2)
     if fade > 1:
         ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        if a.ndim == 2:
+            ramp = ramp[:, None]
         a[:fade] *= ramp
         a[-fade:] *= ramp[::-1]
     return a
@@ -397,9 +399,10 @@ def sentence(voice, text, speed, recording=None):
 
 
 def raw_wav(a):
+    a = np.asarray(a, np.float32)
     f = io.BytesIO()
     with wave.open(f, "wb") as w:
-        w.setnchannels(1)
+        w.setnchannels(1 if a.ndim == 1 else a.shape[1])
         w.setsampwidth(2)
         w.setframerate(SR)
         w.writeframes((a.clip(-1, 1) * 32767).astype("<i2").tobytes())
