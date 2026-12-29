@@ -6,6 +6,7 @@ caption entrances, so no narrated scene is ever a frozen frame. Only the
 cover stays perfectly still, because it doubles as the poster image.
 """
 
+import re
 from functools import lru_cache
 from math import cos, pi, sin
 
@@ -217,6 +218,65 @@ def motif(c, key, t, x, y, accent):
     c.restore()
 
 
+_NUMBER = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:%|℃|°C|度|倍|公里|厘米|毫米|米|公斤|千克|克|"
+    r"秒|分钟|小时|天|年|赫兹|万|亿|倍)?"
+)
+
+
+def key_number(text):
+    """The scene's headline figure, preferring one that carries a unit."""
+    found = [m.group(0).replace(" ", "") for m in _NUMBER.finditer(text or "")]
+    found = [x for x in found if len(x) > 1 or x.isdigit()]
+    if not found:
+        return ""
+    with_unit = [x for x in found if not x[-1].isdigit()]
+    return max(with_unit or found, key=len)
+
+
+def annotate(c, s, pic, p, w, h, duration, accent):
+    """Point-at-it layer: focal ring + label leader, big key number.
+
+    A moving still still reads as a slide; a pulsing ring on the focal
+    point with the current label on a leader line, and the scene's key
+    figure set large, give the eye a job that follows the narration.
+    """
+    t = p * duration
+    labels = [str(x) for x in s.get("labels", []) if str(x).strip()]
+    if labels and duration >= 4:
+        active = min(len(labels) - 1, int(max(0.0, p) * len(labels)))
+        shown = arrive(t, 0.5, 1.1)
+        fx, fy = w * pic.get("x", 0.5), h * pic.get("y", 0.46)
+        r = 54 + 7 * sin(t * 2.6)
+        circ(c, fx, fy, r, accent, 0.85 * shown, 3)
+        circ(c, fx, fy, r + 14, accent, 0.30 * shown, 1.6)
+        circ(c, fx, fy, 5, accent, shown)
+        # Leader to a label chip parked upper-right of the ring.
+        chip = labels[active]
+        cw = min(300, font(26, True).measureText(chip) + 44)
+        cx = min(w - cw - 36, fx + r + 70)
+        cy = max(40, fy - 120)
+        line(c, fx + r * 0.72, fy - r * 0.72, cx + 14, cy + 30, accent,
+             0.8 * shown, 2.2)
+        box(c, cx, cy, cw, 52, 14, "071521", 0.72 * shown)
+        box(c, cx, cy, cw, 52, 14, accent, 0.9 * shown, 1.8)
+        txt(c, chip, cx + cw / 2, cy + 36, 26, "ffffff", True, "center",
+            shown, cw - 24)
+    figure = key_number(s.get("text", ""))
+    if figure and duration >= 4:
+        shown = arrive(p * duration, duration * 0.30, duration * 0.30 + 0.6)
+        if shown > 0:
+            size = 74
+            fw = font(size, True).measureText(figure)
+            x = w - fw - 64
+            y = h * 0.20
+            box(c, x - 26, y - size - 14, fw + 52, size + 58, 18,
+                "071521", 0.55 * shown)
+            txt(c, "关键数字", x, y - size + 16, 20, accent, True,
+                a=shown)
+            txt(c, figure, x, y + 34, size, "ffffff", True, a=shown)
+
+
 def draw(
     c,
     d,
@@ -276,6 +336,8 @@ def draw(
     )
     # Texture sits under the words, so text stays crisp.
     texture(c, w, h, 0 if cover else t)
+    if not cover and not tall:
+        annotate(c, s, pic, p, w, h, duration, accent)
     if cover:
         # A designed poster, distinct from the first scene: eyebrow,
         # accent rule, larger title and a scene-count meta line.

@@ -433,6 +433,32 @@ def background(c, style, d):
         ground(c, d.get("theme", "深海蓝"))
 
 
+def diagram_insert_alpha(d, i, p, duration):
+    """Opacity of the diagram insert inside a photo/AI scene, 0..1.
+
+    Photo scenes used to suppress the diagram engine entirely, so a
+    narrated mechanism was only ever a moving still. Now the middle of
+    a long-enough scene crossfades to the animated diagram (flow /
+    compare / orbit / wave with real labels) and back to the picture
+    for the landing line. The hook scene stays photographic: the first
+    seconds sell the subject, not the schema.
+    """
+    s = d["scenes"][i]
+    if i == 0 or duration < 6.5:
+        return 0.0
+    if s.get("diagram") not in ("flow", "compare", "orbit", "wave"):
+        return 0.0
+    if len([x for x in s.get("labels", []) if str(x).strip()]) < 2:
+        return 0.0
+    start, end, fade = 0.40, 0.74, 0.07
+    if p < start - fade or p > end + fade:
+        return 0.0
+    return max(
+        0.0,
+        min(1.0, (p - (start - fade)) / fade, ((end + fade) - p) / fade),
+    )
+
+
 def draw(
     d,
     i,
@@ -463,6 +489,23 @@ def draw(
             c, d, i, p, ww, hh, duration, caption, cover, media, breaks,
             host, level, caption_age, caption_span,
         )
+        alpha = 0.0 if cover else diagram_insert_alpha(d, i, p, duration)
+        if alpha > 0:
+            # Same scene with the picture removed renders the diagram
+            # path (background, diagram, title, caption, progress).
+            scenes = [dict(x) for x in d["scenes"]]
+            scenes[i].pop("photos", None)
+            scenes[i].pop("asset", None)
+            over = draw(
+                {**d, "scenes": scenes}, i, p, width, duration, caption,
+                cover, level, None, breaks, caption_age, caption_span,
+            )
+            c.save()
+            c.resetMatrix()
+            c.saveLayerAlpha(None, round(255 * alpha))
+            c.drawImage(over, 0, 0)
+            c.restore()
+            c.restore()
         return surf.makeImageSnapshot()
     style = d.get("style", "blue")
     if style == "auto":
