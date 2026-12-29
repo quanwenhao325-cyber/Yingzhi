@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same ref to save minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python + JS tests (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Sparse checkout: demo/ holds sample videos no test reads.
+      # melo/ (lexicon for pronunciation tests) and photos/ (local
+      # photo assignment tests) are required, so they stay.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /*
+            !/demo/
+          sparse-checkout-cone-mode: false
+
+      # skia-python needs EGL/GL at import time; a CJK font keeps
+      # frame drawing (PingFang fallback) from rendering tofu.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libfontconfig1 fonts-noto-cjk
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Full requirements on purpose: CI should prove the pinned set
+      # installs cleanly, including the large skia/sherpa wheels.
+      # The pip cache keeps repeat runs fast.
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Python tests (incl. end-to-end smoke render)
+        run: python -m unittest discover -v
+
+      - name: JS tests
+        run: node --test test_autosave.js test_evidence.js test_package.js
