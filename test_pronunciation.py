@@ -105,6 +105,7 @@ class PronunciationTest(unittest.TestCase):
                 "warm",
                 speech.ONLINE["warm"],
                 pronunciation.apply("这个实验可以重复。"),
+                speech.STYLE,
                 1.0,
             )
             import speech_cache
