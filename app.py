@@ -67,6 +67,7 @@ def run(key, project):
             revision=job["revision"],
             cancelled=entry["cancel"].is_set,
             on_fallback=job["fallbacks"].append if job["draftFallback"] else None,
+            on_cues=lambda cues: job.update(cues=cues),
         )
         if entry["cancel"].is_set():
             raise RenderCancelled("渲染已取消")
@@ -113,6 +114,7 @@ def start_job(project, key=None, *, draft_fallback=False):
         revision=revision(project),
         draftFallback=draft_fallback,
         fallbacks=[],
+        cues=[],
         project=project,
         created=job.get("created") or time.time(),
         updated=time.time(),

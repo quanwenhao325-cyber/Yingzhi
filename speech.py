@@ -5,6 +5,7 @@ import imageio_ffmpeg
 import numpy as np
 from functools import lru_cache
 import research, score, media, speech_cache, pronunciation
+import cue_timeline
 
 SR = 44100
 # Bump when synthesis style changes so stale takes are not reused as if new.
@@ -660,13 +661,18 @@ def sentence(voice, text, speed, recording=None, *, on_fallback=None):
     if voice == "local":
         from render import speak
 
-        parts = []
+        parts, marks = [], []
+        samples = 0
         for chunk, pause in split_sentences(text):
+            marks.append(dict(text=chunk, offset=round(samples / SR * 1e7), phrase=True))
             audio, _ = trim(speak(chunk, 0.95 * speed), [])
             parts.append(audio)
+            samples += len(audio)
             if pause:
-                parts.append(np.zeros(int(pause / speed * SR), np.float32))
-        return polish(np.concatenate(parts)), []
+                gap = int(pause / speed * SR)
+                parts.append(np.zeros(gap, np.float32))
+                samples += gap
+        return polish(np.concatenate(parts)), marks
     if on_fallback is None:
         audio, marks = natural(voice, text, speed)
     else:
@@ -685,7 +691,7 @@ def raw_wav(a):
     return f.getvalue()
 
 
-def build(d, progress, fps, *, on_fallback=None):
+def build(d, progress, fps, *, on_fallback=None, tracks=None):
     audio = []
     cuts = [0]
     subs = []
@@ -721,22 +727,27 @@ def build(d, progress, fps, *, on_fallback=None):
             prev = d["scenes"][i - 1]["text"].rstrip()
             intro = 0.36 if prev.endswith(("？", "！", "?")) else 0.26
         length = len(a) / SR
-        lines = subtitle_lines(s["text"], 16 if d.get("ratio") == "9:16" else 26)
-        times = timings(lines, marks if voice != "english" else [], length)
-        if (
-            voice == "original"
-            and speed == 1
-            and s.get("phrases")
-            and d.get("ratio", "16:9") == "16:9"
-        ):
-            phrase = s["phrases"]
-            if (
-                "".join(x[1] for x in phrase) == text
-                and all(0 <= x[0] < length for x in phrase)
-                and all(x[0] < y[0] for x, y in zip(phrase, phrase[1:]))
-            ):
-                lines = [x[1] for x in phrase]
-                times = [x[0] for x in phrase] + [length]
+        if voice == "english":
+            marks = []  # Never match translated words to Chinese picture labels.
+        if voice == "original" and speed == 1:
+            marks = cue_timeline.phrase_marks(s.get("phrases"), text, length)
+        if voice == "original" and marks:
+            # Use recorded phrase boundaries. Split long portrait captions
+            # within a phrase, never across a pause in the narration.
+            lines, times = [], []
+            bounds = [m["offset"] / 1e7 for m in marks] + [length]
+            for m, start, end in zip(marks, bounds, bounds[1:]):
+                pieces = subtitle_lines(m["text"], 16 if d.get("ratio") == "9:16" else 26)
+                lines.extend(pieces)
+                times.extend(start + x for x in timings(pieces, [], end-start)[:-1])
+            times.append(length)
+        else:
+            lines = subtitle_lines(s["text"], 16 if d.get("ratio") == "9:16" else 26)
+            times = timings(lines, [] if voice == "local" else marks, length)
+        if tracks is not None:
+            spoken = (s["text"] if voice in ("original", "mute", "english")
+                      else synth_text(s["text"]))
+            tracks.append(cue_timeline.track(marks, lines, times, intro, length, spoken))
         for j, line in enumerate(lines):
             subs.append(
                 (dur / SR + intro + times[j], dur / SR + intro + times[j + 1], line)

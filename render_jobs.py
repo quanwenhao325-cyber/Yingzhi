@@ -14,6 +14,7 @@ _VOLATILE = {
     "id",
     "movie",
     "voiceWarnings",
+    "cueReport",
     "saved",
     "cuts",
     "sources",

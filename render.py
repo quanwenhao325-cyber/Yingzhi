@@ -3,7 +3,7 @@ import hashlib, json, os, re, tempfile, subprocess, wave, bisect
 from functools import lru_cache
 import numpy as np
 import skia as sk
-from art import draw, size
+from art import draw, size, scene_cue
 import speech, media, film, pronunciation
 from core import stage
 from story import check
@@ -86,8 +86,8 @@ def stamp(seconds):
     return f"{s // 3600000:02}:{s // 60000 % 60:02}:{s // 1000 % 60:02},{s % 1000:03}"
 
 
-def soundtrack(d, progress, *, on_fallback=None):
-    return speech.build(d, progress, FPS, on_fallback=on_fallback)
+def soundtrack(d, progress, *, on_fallback=None, tracks=None):
+    return speech.build(d, progress, FPS, on_fallback=on_fallback, tracks=tracks)
 
 
 def _write_wav(path, audio):
@@ -101,6 +101,7 @@ def _write_wav(path, audio):
 
 _CODE = (
     "render.py",
+    "cue_timeline.py",
     "art.py",
     "visual.py",
     "cosmos.py",
@@ -127,15 +128,17 @@ def _inputs(d):
 
 def _code_stamp():
     h = hashlib.sha256()
-    for name in ("render.py", "speech.py", "score.py", "pronunciation.py"):
+    for name in ("render.py", "speech.py", "score.py", "pronunciation.py", "cue_timeline.py"):
         h.update((ROOT / name).read_bytes())
     # A dictionary edit must not reuse a soundtrack recorded with old readings.
     h.update(pronunciation.stamp().encode())
     return h.hexdigest()[:16]
 
 
-def _soundtrack_cached(d, progress, cache, revision, *, on_fallback=None):
+def _soundtrack_cached(d, progress, cache, revision, *, on_fallback=None, tracks=None):
     """Reuse a finished soundtrack from the revision cache when intact."""
+    if tracks is None:
+        tracks = []
     meta_path = cache / "soundtrack.json"
     wav_path = cache / "voice.wav"
     if meta_path.is_file() and wav_path.is_file():
@@ -149,15 +152,17 @@ def _soundtrack_cached(d, progress, cache, revision, *, on_fallback=None):
                 audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32767
                 if channels > 1:
                     audio = audio.reshape(-1, channels)
-                if rate == SR and len(audio):
+                if rate == SR and len(audio) and len(meta.get("tracks", [])) == len(d["scenes"]):
+                    subs = [tuple(s) for s in meta["subs"]]
+                    tracks.extend(meta["tracks"])
                     progress(29, "复用已合成音轨")
-                    return audio, meta["cuts"], [tuple(s) for s in meta["subs"]]
+                    return audio, meta["cuts"], subs
         except Exception:
             pass
     # Drafts may mix providers. Preserve valid individual takes, never that mix.
     if on_fallback is not None:
-        return soundtrack(d, progress, on_fallback=on_fallback)
-    audio, cuts, subs = soundtrack(d, progress)
+        return soundtrack(d, progress, on_fallback=on_fallback, tracks=tracks)
+    audio, cuts, subs = soundtrack(d, progress, tracks=tracks)
     try:
         tmp = cache / "voice.tmp.wav"
         _write_wav(tmp, audio)
@@ -170,6 +175,7 @@ def _soundtrack_cached(d, progress, cache, revision, *, on_fallback=None):
                     "code": _code_stamp(),
                     "cuts": cuts,
                     "subs": subs,
+                    "tracks": tracks,
                 },
                 ensure_ascii=False,
             ),
@@ -189,6 +195,7 @@ def generate(
     revision="",
     cancelled=lambda: False,
     on_fallback=None,
+    on_cues=None,
 ):
     check(d)
     output = Path(output)
@@ -209,10 +216,13 @@ def generate(
         root = Path(temp)
         wav = root / "voice.wav"
         picture = root / "frames.mp4"
+        tracks = []
         if cache and revision:
-            audio, cuts, subs = _soundtrack_cached(d, report, cache, revision, on_fallback=on_fallback)
+            audio, cuts, subs = _soundtrack_cached(
+                d, report, cache, revision, on_fallback=on_fallback, tracks=tracks
+            )
         else:
-            audio, cuts, subs = soundtrack(d, report, on_fallback=on_fallback)
+            audio, cuts, subs = soundtrack(d, report, on_fallback=on_fallback, tracks=tracks)
         if cancelled():
             raise RenderCancelled("渲染已取消")
         _write_wav(wav, audio)
@@ -226,6 +236,13 @@ def generate(
             )
             for s, start, end in zip(d["scenes"], cuts, cuts[1:])
         ]
+
+        cues = [
+            scene_cue(d, i, (end-start)/FPS, tracks[i] if tracks else None)
+            for i, (start, end) in enumerate(zip(cuts, cuts[1:]))
+        ]
+        if on_cues is not None:
+            on_cues(cues)
 
         def draw_scene(i, frame):
             # frame may sit a few frames outside scene i while a crossfade
@@ -250,6 +267,7 @@ def generate(
                 shown,
                 level=level,
                 breaks=changes[i],
+                cue=cues[i],
                 media=media.frame(d["scenes"][i].get("asset"), p * n / FPS),
                 caption_age=(t - a) if shown else None,
                 caption_span=(b - a) if shown else None,
@@ -307,7 +325,7 @@ def generate(
             cache=cache,
             inputs=[*_inputs(d), wav] if cache else (),
             # Timing and host animation depend on the actual narration.
-            revision=revision,
+            revision=revision + hashlib.sha256(json.dumps([subs, cues]).encode()).hexdigest()[:16],
             chunk=120,
         )
         if cancelled():

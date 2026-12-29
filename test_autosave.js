@@ -256,3 +256,14 @@ test('相同快照正常保存并带回替代段记录', () => {
     assert.equal(completed.movie, 'movieA')
     assert.equal(completed.voiceWarnings[0].part, 2)
 })
+
+test('画面页区分词级、分句与估算时间', () => {
+    const {context} = loadEditor()
+    const describe = vm.runInContext('cueDescription',context)
+    const s = {diagram:'flow',labels:['收音','反相','叠加']}
+    const cue = {mode:'phrase',steps:[1,3.01,6.25]}
+    assert.match(describe(s,cue),/录音分句时间.*收音 1.00 秒.*叠加 6.25 秒/)
+    assert.match(describe(s,{...cue,mode:'even'}),/可见时长估算/)
+    assert.match(describe(s,{...cue,mode:'word'}),/词级时间/)
+    assert.equal(describe(s,null),'')
+})
