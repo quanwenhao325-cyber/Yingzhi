@@ -232,6 +232,8 @@ const voices = {
     young: '云希 · 活力男声',
     bright: '晓伊 · 明快女声',
     bold: '云健 · 有力男声',
+    doubao: '豆包 Vivi · 自然女声',
+    'doubao-male': '豆包云舟 · 自然男声',
     duo: '晓晓 × 云希 · 双人',
     local: '本地女声 · 离线',
     mute: '无配音',
@@ -247,6 +249,7 @@ function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
+    if (v.startsWith('doubao')) return '优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（计入预算上限）；未配置或失败时自动回退免费晓晓。'
     return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
@@ -270,7 +273,7 @@ function status(state) {
     $('model').value = state.model;
     $('keyState').textContent = state.connected ? '已连接 · ' + state.model : '尚未连接，公开检索和内置样片可直接使用。'
     const u = state.usage
-    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符 · 生图 ' + (u.images || 0) + ' 张' +
+    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符 · 生图 ' + (u.images || 0) + ' 张 · 豆包配音 ' + (u.doubao_tts_chars || 0) + ' 计费字符' +
         (state.budget_yuan ? ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + ' / 上限 ¥' + state.budget_yuan.toFixed(2) : ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + '，未设上限')
     if (state.budget_yuan !== undefined) $('budget').value = state.budget_yuan
     if (state.image) {
@@ -283,6 +286,13 @@ function status(state) {
         $('imageState').textContent = im.configured ?
             '已配置 · ' + (im.provider === 'seedream' ? '即梦 Seedream' : '自定义生图') + ' · ' + im.model + ' · 约 ¥' + Number(im.price_yuan).toFixed(2) + '/张（估算，计入上方预算）' + (im.source === 'env' ? ' · 来自环境变量' : '') :
             '尚未配置。选服务商、填 API Key 后保存，即可在素材面板生成 AI 插画。'
+    }
+    if (state.doubao) {
+        const db = state.doubao
+        $('doubaoPrice').value = db.price_yuan_per_10k
+        $('doubaoState').textContent = db.configured ?
+            '已配置 · 豆包语音合成 2.0 · 约 ¥' + Number(db.price_yuan_per_10k).toFixed(1) + '/万计费字符（估算，计入上方预算）' + (db.source === 'env' ? ' · 来自环境变量' : '') :
+            '尚未配置。开通豆包语音并填 API Key 后保存，即可选用豆包音色；未配置时自动回退免费晓晓。'
     }
     privacy()
 }
@@ -341,7 +351,24 @@ for (const id of ['saveImage', 'forgetImage']) handle(id, async () => {
         $(id).disabled = false
     }
 })
-$('config').onclose = () => { $('key').value = ''; $('imageKey').value = '' }
+for (const id of ['saveDoubao', 'forgetDoubao']) handle(id, async () => {
+    const clear = id === 'forgetDoubao'
+    $(id).disabled = true
+    try {
+        status(await api('doubao-config', {
+            key: $('doubaoKey').value,
+            price_yuan_per_10k: Number($('doubaoPrice').value),
+            clear
+        }))
+        notify(clear ? '豆包语音已断开，内存中的密钥已清除。' : '豆包语音设置已保存。')
+    } catch (e) {
+        $('doubaoState').textContent = e.message
+    } finally {
+        $('doubaoKey').value = ''
+        $(id).disabled = false
+    }
+})
+$('config').onclose = () => { $('key').value = ''; $('imageKey').value = ''; $('doubaoKey').value = '' }
 all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close())
 
 function requireDS() {
@@ -981,7 +1008,7 @@ function syncOptions() {
     $('player').querySelector('.stage').classList.toggle('portrait', d.ratio !== '16:9')
     const text = d.scenes.map(s => s.text).join('')
     const secs = Math.round(text.length / 4.4 / d.speed + d.scenes.reduce((sum, s) => sum + (s.hold || 0) + .6, 0))
-    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : ''
+    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : d.speaker.startsWith('doubao') ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) + '（豆包估算，缓存命中不付费）' : ''
     $('estimate').textContent = (d.movie ? '已合成 ' + clock(Math.round(d.cuts.at(-1))) : '约 ' + clock(secs)) + ' · ' + text.length + ' 字' + tts
 }
 
