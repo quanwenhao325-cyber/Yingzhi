@@ -1,5 +1,12 @@
-"""Full-bleed photography with caption-aligned inserts and animated annotations."""
+"""Full-bleed photography with caption-aligned inserts and animated annotations.
 
+Every still -- photo, AI illustration or imported image -- gets a slow
+Ken Burns move, a vignette/colour-wash texture pass and staggered title and
+caption entrances, so no narrated scene is ever a frozen frame. Only the
+cover stays perfectly still, because it doubles as the poster image.
+"""
+
+from functools import lru_cache
 from math import cos, pi, sin
 
 import skia as sk
@@ -7,6 +14,26 @@ import skia as sk
 import photos
 from speech import subtitle_lines
 from visual import box, circ, color, font, line, txt
+
+# Camera moves cycle by scene/insert order: push in, pull out, pan across,
+# diagonal drift. Amplitudes stay small (<= ~8% zoom, <= 5% travel) so the
+# subject is never cropped out and the move never feels like a slide show
+# effect; smoothstep easing means the camera settles at both ends.
+MOTIONS = ("push", "pull", "pan", "diagonal")
+
+
+def _clamp(x, lo=0.0, hi=1.0):
+    return min(hi, max(lo, x))
+
+
+def _smooth(u):
+    u = _clamp(u)
+    return u * u * (3 - 2 * u)
+
+
+def arrive(t, a, b):
+    """Ease-out 0->1 between seconds a and b (safe for t outside)."""
+    return 1 - (1 - _clamp((t - a) / (b - a))) ** 3
 
 
 def marks(starts, duration, count):
@@ -33,22 +60,102 @@ def shade(c, w, h, points, opacity):
     c.drawRect(sk.Rect.MakeWH(w, h), paint)
 
 
-def panorama(c, im, w, h, u, pic, reverse, freeze=False):
+def panorama(c, im, w, h, u, pic, reverse, freeze=False, motion=None):
+    """Draw im covering the canvas with a slow camera move.
+
+    motion picks the move from MOTIONS (any int, taken mod 4); without it
+    the legacy behaviour applies (push, or pull when reverse). reverse
+    flips the travel direction of pan/diagonal so consecutive cycles do
+    not repeat the exact same path. freeze (the cover) draws the plain
+    cover-fit frame. u may stray slightly outside [0, 1] while a scene
+    crossfade extrapolates it; the move simply continues a touch.
+    """
     x, y = pic.get("x", 0.5), pic.get("y", 0.5)
     scale = max(w / im.width(), h / im.height())
+    dx = dy = 0.0
     if not freeze:
-        u = u * u * (3 - 2 * u)
-        if reverse:
-            u = 1 - u
-        scale *= 1.015 + 0.084 * u
+        e = _smooth(u)
+        kind = MOTIONS[motion % len(MOTIONS)] if motion is not None else (
+            "pull" if reverse else "push"
+        )
+        sign = -1 if reverse else 1
+        if kind == "push":
+            zoom = 1.015 + 0.075 * e
+        elif kind == "pull":
+            zoom = 1.09 - 0.075 * e
+        elif kind == "pan":
+            zoom = 1.085
+            dx = (e - 0.5) * 0.05 * w * sign
+        else:  # diagonal
+            zoom = 1.02 + 0.06 * e
+            dx = (e - 0.5) * 0.036 * w * sign
+            dy = (e - 0.5) * 0.03 * h * sign
+        scale *= zoom
     aw, ah = scale * im.width(), scale * im.height()
-    left = min(0, max(w - aw, w * 0.5 - aw * x))
-    top = min(0, max(h - ah, h * 0.46 - ah * y))
+    # Anchor the focal point near screen centre, then clamp so the image
+    # always covers the canvas: travel can never reveal an empty edge.
+    left = min(0, max(w - aw, w * 0.5 - aw * x + dx))
+    top = min(0, max(h - ah, h * 0.46 - ah * y + dy))
     c.drawImageRect(
         im,
         sk.Rect.MakeXYWH(left, top, aw, ah),
         sk.SamplingOptions(sk.FilterMode.kLinear),
     )
+
+
+@lru_cache(maxsize=8)
+def _vignette(w, h):
+    """Precomputed vignette + faint warm/cool wash, one per canvas shape."""
+    surf = sk.Surface(w, h)
+    c = surf.getCanvas()
+    paint = sk.Paint()
+    paint.setShader(
+        sk.GradientShader.MakeLinear(
+            [(0, 0), (w, h)],
+            [color("ffb37a", 0.05), color("ffb37a", 0), color("5a8cff", 0.06)],
+        )
+    )
+    c.drawRect(sk.Rect.MakeWH(w, h), paint)
+    paint = sk.Paint()
+    paint.setShader(
+        sk.GradientShader.MakeRadial(
+            (w * 0.5, h * 0.46),
+            max(w, h) * 0.72,
+            [color("04080f", 0), color("04080f", 0), color("04080f", 0.36)],
+        )
+    )
+    c.drawRect(sk.Rect.MakeWH(w, h), paint)
+    return surf.makeImageSnapshot()
+
+
+def texture(c, w, h, t):
+    """Vignette and colour wash over the picture, under the words.
+
+    One blend of a precomputed image, so the cost is negligible next to
+    drawing the picture itself. Deliberately no animated film grain:
+    measured on a real scene it multiplied the encoded file size by
+    3-11x at the export quality setting, because per-frame noise
+    defeats the encoder's motion prediction -- far too expensive for
+    the subtlety it adds. t is accepted for call-site symmetry with
+    the other animated layers and future texture work.
+    """
+    c.drawImage(_vignette(w, h), 0, 0)
+
+
+def progress(c, w, h, i, count, p, accent):
+    """Hairline progress bar with chapter ticks along the bottom edge.
+
+    Sits below the caption safe area; the ticks mark scene boundaries so
+    viewers can feel where they are without a page number competing
+    with the picture.
+    """
+    if count <= 1:
+        return
+    y = h - 5
+    box(c, 0, y, w, 5, 0, "04070d", 0.42)
+    box(c, 0, y, w * _clamp((i + _clamp(p)) / count), 5, 0, accent, 0.92)
+    for k in range(1, count):
+        box(c, w * k / count - 1, y, 2, 5, 0, "04070d", 0.55)
 
 
 def motif(c, key, t, x, y, accent):
@@ -110,19 +217,43 @@ def motif(c, key, t, x, y, accent):
     c.restore()
 
 
-def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level):
+def draw(
+    c,
+    d,
+    i,
+    p,
+    w,
+    h,
+    duration,
+    caption,
+    cover,
+    media,
+    breaks,
+    host,
+    level,
+    caption_age=None,
+    caption_span=None,
+):
     s = d["scenes"][i]
     roll = s.get("photos") or [{}]
     t = p * duration
     cuts = breaks or marks([], duration, len(roll))
-    j = max(j for j, a in enumerate(cuts[:-1]) if a <= t)
+    # t may be a hair negative while this scene fades in over the previous.
+    j = max((j for j, a in enumerate(cuts[:-1]) if a <= t), default=0)
     pic = roll[j]
     dt = t - cuts[j]
     length = cuts[j + 1] - cuts[j]
     u = dt / length
     key = pic.get("id", "")
     im = media if media is not None else photos.load(key)
-    panorama(c, im, w, h, u, pic, (i + j) % 2, media is not None or cover)
+    # AI illustrations and imported stills move exactly like photos now;
+    # only the cover/poster frame is frozen. The move cycles by scene and
+    # insert, and its travel direction flips every full cycle.
+    seq = i + j
+    panorama(
+        c, im, w, h, u, pic, (seq // len(MOTIONS)) % 2 == 1,
+        freeze=cover, motion=seq,
+    )
     tall = h > w
     flip = bool(pic.get("right")) and not tall and not cover
     left = w * 0.062 if not flip else w * 0.594
@@ -143,17 +274,26 @@ def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level)
         [(w if flip else 0, h * 0.7), (w * 0.44 if flip else w * 0.56, h * 0.7)],
         [0.49, 0.23, 0],
     )
+    # Texture sits under the words, so text stays crisp.
+    texture(c, w, h, 0 if cover else t)
     if cover:
-        txt(c, "映 知    /    YINGZHI", left, h * 0.732, 21, accent, True)
+        # A designed poster, distinct from the first scene: eyebrow,
+        # accent rule, larger title and a scene-count meta line.
+        txt(c, "映 知    /    YINGZHI", left, h * 0.7, 21, accent, True)
+        box(c, left + 2, h * 0.722, 84, 5, 2, accent)
+        topic = d["topic"].rstrip("。")
+        txt(c, topic, left + 2, h * 0.845 + 3, 66, "080f19", True, a=0.55,
+            maxw=w * 0.89)
+        txt(c, topic, left, h * 0.845, 66, "ffffff", True, maxw=w * 0.89)
         txt(
             c,
-            d["topic"].rstrip("。"),
-            left,
-            h * 0.862,
-            61,
-            "ffffff",
-            True,
-            maxw=w * 0.89,
+            f"科学讲解 · {len(d['scenes'])} 个镜头",
+            left + 2,
+            h * 0.905,
+            22,
+            "f3f5f8",
+            False,
+            a=0.92,
         )
         return
     # An opening question followed by short, timed facts. Clear the picture between ideas.
@@ -167,30 +307,50 @@ def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level)
     subtitle = "" if j == 0 else s["title"]
     if not subtitle or subtitle == headline:
         subtitle = "动物行为" if key in photos.PACK else "科学现场"
+    # Staggered entrance: eyebrow first, headline a beat later, then the
+    # accent rule draws itself under the headline. Everything still
+    # clears out together before the next insert, as before.
     alpha = min(1, max(0, (length - dt) / 0.31))
     if not breaks:
         alpha = 1
-    slide = 14 * (1 - min(1, dt / 0.48)) ** 3
-    c.saveLayerAlpha(None, round(255 * alpha))
-    y = h * (0.683 if tall else 0.765 if key in ("eyes", "scent") else 0.727) + slide
+    brow = arrive(dt, 0, 0.34)
+    head = arrive(dt, 0.1, 0.58)
+    rule = arrive(dt, 0.24, 0.68)
+    y = h * (0.683 if tall else 0.765 if key in ("eyes", "scent") else 0.727)
     if d.get("host"):
-        y = h * 0.29 + slide
+        y = h * 0.29
     size = 58 if not tall else 52
     maximum = w * (0.84 if tall else 0.35 if flip else 0.47)
     label = "映 知   /   " + subtitle
-    txt(c, label, left, y - 78, 21, accent, True, maxw=maximum - 120)
+    txt(
+        c,
+        label,
+        left,
+        y - 78 + 10 * (1 - brow),
+        21,
+        accent,
+        True,
+        a=brow * alpha,
+        maxw=maximum - 120,
+    )
     if key not in ("eyes", "scent"):
+        c.saveLayerAlpha(None, round(255 * brow * alpha))
         motif(
             c,
             key,
             t,
             left + min(font(21, True).measureText(label), maximum - 120) + 23,
-            y - 96,
+            y - 96 + 10 * (1 - brow),
             accent,
         )
-    txt(c, headline, left + 1, y + 3, size, "080f19", True, a=0.55, maxw=maximum)
-    txt(c, headline, left, y, size, "ffffff", True, maxw=maximum)
-    c.restore()
+        c.restore()
+    hy = y + 18 * (1 - head)
+    txt(
+        c, headline, left + 1, hy + 3, size, "080f19", True,
+        a=0.55 * head * alpha, maxw=maximum,
+    )
+    txt(c, headline, left, hy, size, "ffffff", True, a=head * alpha, maxw=maximum)
+    box(c, left + 2, hy + 16, 76 * rule, 4, 2, accent, 0.95 * alpha)
     if d.get("host"):
         c.save()
         c.translate(0, h * 0.71 - 528)
@@ -198,9 +358,15 @@ def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level)
         c.restore()
     if caption is None:
         lines = subtitle_lines(s["text"], 16 if tall else 26)
-        caption = lines[min(len(lines) - 1, int(p * len(lines)))]
+        caption = lines[min(len(lines) - 1, max(0, int(p * len(lines))))]
     if d.get("captions", True) and caption:
-        y = h * (0.826 if tall else 0.9)
+        # Each subtitle line fades in while rising a few pixels, and a
+        # hairline under it fills across the line's spoken span, so the
+        # eye can pace itself with the narration. Stills (no age given)
+        # render fully arrived.
+        age = 9.0 if caption_age is None else caption_age
+        shown = arrive(age, 0, 0.3)
+        y = h * (0.826 if tall else 0.9) + 12 * (1 - shown)
         fs = 34 if not tall else 32
         for dx, dy in [(0, 2), (1, 1), (-1, 1), (0, -1)]:
             txt(
@@ -212,24 +378,34 @@ def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level)
                 "07121c",
                 True,
                 "center",
-                0.61,
+                0.61 * shown,
                 w * 0.90,
             )
-        txt(c, caption, w * 0.5, y, fs, "ffffff", True, "center", 1, w * 0.90)
+        txt(
+            c, caption, w * 0.5, y, fs, "ffffff", True, "center",
+            shown, w * 0.90,
+        )
+        if caption_span and not (d.get("bilingual") and s.get("en")):
+            textw = min(font(fs, True).measureText(caption), w * 0.9)
+            fill = _clamp(age / caption_span)
+            box(
+                c, w * 0.5 - textw / 2, y + 14, textw * fill, 3, 1,
+                accent, 0.85 * shown,
+            )
         if d.get("bilingual") and s.get("en"):
             import re
 
             lines = re.split("(?<=[.!?]) +", s["en"].strip())
             txt(
                 c,
-                lines[min(int(p * len(lines)), len(lines) - 1)],
+                lines[min(max(0, int(p * len(lines))), len(lines) - 1)],
                 w * 0.5,
                 y + 39,
                 22,
                 "f3f5f8",
                 False,
                 "center",
-                1,
+                shown,
                 w * 0.91,
             )
     if d.get("mode") == "百科摘录":
@@ -241,3 +417,4 @@ def draw(c, d, i, p, w, h, duration, caption, cover, media, breaks, host, level)
         if "维基" in via:
             via = "Wikipedia · CC BY-SA 4.0"
         txt(c, via, w * 0.94, h * 0.79, 15, "ffffff", False, "right", 0.87, w * 0.4)
+    progress(c, w, h, i, len(d["scenes"]), p, accent)

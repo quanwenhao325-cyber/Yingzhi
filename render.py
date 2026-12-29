@@ -14,6 +14,45 @@ ROOT = Path(__file__).resolve().parent
 SR = 44100
 FPS = 24
 
+# Scene changes crossfade instead of hard-cutting: for ~0.42s centred on
+# the cut both scenes are drawn (the outgoing one extrapolated a few
+# frames past its end, the incoming one started a few frames early) and
+# blended. Only those frames pay the double-draw cost (~3% of a film).
+# The blend is a pure function of the frame number, so resumable chunk
+# boundaries can fall anywhere; _CODE already hashes render/art/film,
+# so cached chunks from before this change are never reused.
+TRANSITION_SECONDS = 0.42
+EDGE_FADE_SECONDS = 0.35
+
+
+def _smooth(u):
+    u = min(1.0, max(0.0, u))
+    return u * u * (3 - 2 * u)
+
+
+def transition(frame, cuts, half):
+    """(incoming scene index, blend alpha) if frame is inside a crossfade.
+
+    cuts are scene start frames (plus the final end frame); the window
+    is [cut - half, cut + half) around each interior cut. Alpha runs
+    smoothly 0 -> 1 across the window and is ~0.5 on the cut frame.
+    Returns None outside every window.
+    """
+    for k in range(1, len(cuts) - 1):
+        if cuts[k] - half <= frame < cuts[k] + half:
+            return k, _smooth((frame - (cuts[k] - half) + 0.5) / (2 * half))
+    return None
+
+
+def crossfade(outgoing, incoming, alpha):
+    """Blend two HxWx3 uint8 frames; alpha 0 is outgoing, 1 is incoming."""
+    if alpha <= 0:
+        return outgoing
+    if alpha >= 1:
+        return incoming
+    mixed = outgoing.astype(np.float32) * (1 - alpha) + incoming * alpha
+    return np.ascontiguousarray(np.rint(mixed).astype(np.uint8))
+
 
 @lru_cache(maxsize=1)
 def model():
@@ -184,11 +223,15 @@ def generate(
             for s, start, end in zip(d["scenes"], cuts, cuts[1:])
         ]
 
-        def scene(t, frame):
-            i = bisect.bisect_right(cuts, frame) - 1
+        def draw_scene(i, frame):
+            # frame may sit a few frames outside scene i while a crossfade
+            # extrapolates it; p then strays slightly past 0/1, which the
+            # drawing code tolerates (entrances clamp, camera continues).
             n = cuts[i + 1] - cuts[i]
             p = (frame - cuts[i]) / n
+            t = frame / FPS
             a, b, caption = subs[max(0, bisect.bisect_right(starts, t) - 1)]
+            shown = caption if a - 0.01 <= t <= b else ""
             level = (
                 float(np.abs(audio[int(t * SR) : int(t * SR) + 1300]).mean())
                 if d.get("host")
@@ -200,13 +243,39 @@ def generate(
                 p,
                 width,
                 n / FPS,
-                caption if a - 0.01 <= t <= b else "",
+                shown,
                 level=level,
                 breaks=changes[i],
                 media=media.frame(d["scenes"][i].get("asset"), p * n / FPS),
+                caption_age=(t - a) if shown else None,
+                caption_span=(b - a) if shown else None,
             )
             return np.ascontiguousarray(
                 im.toarray(colorType=sk.ColorType.kRGB_888x_ColorType)[:, :, :3]
+            )
+
+        half = max(1, round(TRANSITION_SECONDS * FPS / 2))
+        edge = max(1, round(EDGE_FADE_SECONDS * FPS))
+
+        def scene(t, frame):
+            blend = transition(frame, cuts, half)
+            if blend is not None:
+                k, alpha = blend
+                return crossfade(
+                    draw_scene(k - 1, frame), draw_scene(k, frame), alpha
+                )
+            i = bisect.bisect_right(cuts, frame) - 1
+            image = draw_scene(i, frame)
+            # Gentle fade from/to dark at the film edges (never fully
+            # black, so the first frame still works as a poster).
+            if frame < edge:
+                gain = 0.25 + 0.75 * _smooth((frame + 0.5) / edge)
+            elif frame >= cuts[-1] - edge:
+                gain = 0.25 + 0.75 * _smooth((cuts[-1] - frame - 0.5) / edge)
+            else:
+                return image
+            return np.ascontiguousarray(
+                np.rint(image.astype(np.float32) * gain).astype(np.uint8)
             )
 
         def update(frame):
