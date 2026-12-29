@@ -64,7 +64,10 @@ const movie = $('movie'),
     all = s => Array.from(document.querySelectorAll(s))
 const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'musicLevel', 'captions', 'bilingual', 'host', 'chime']
 const defaults = {
-    speaker: 'warm',
+    // 新建项目默认豆包 Vivi；已有草稿自带 speaker，install 时
+    // 用草稿值覆盖此默认，不会被强行改掉。未配置密钥/超预算/
+    // 调用失败时后端自动回退免费晓晓，不中断渲染。
+    speaker: 'doubao',
     ratio: '16:9',
     style: 'auto',
     speed: 1,
@@ -226,30 +229,41 @@ handle('backup', () => download((d.topic || '映知草稿') + '.json', projectJS
 handle('retrySave', () => {
     if (drafts.save() && !$('library').hidden) library()
 })
+// 音色全量可选，标签直接标注免费/付费与单条成本量级，
+// 用户在首页「偏好 → 默认配音」和工作室「声音 → 旁白音色」
+// 两处都能选；选择会记住，下次新建项目沿用。
 const voices = {
-    warm: '晓晓 · 温柔女声',
-    calm: '云扬 · 沉稳男声',
-    young: '云希 · 活力男声',
-    bright: '晓伊 · 明快女声',
-    bold: '云健 · 有力男声',
-    doubao: '豆包 Vivi · 自然女声',
-    'doubao-male': '豆包云舟 · 自然男声',
-    duo: '晓晓 × 云希 · 双人',
-    local: '本地女声 · 离线',
-    mute: '无配音',
-    stella: '海星 · DeepSeek',
-    tide: '暗潮 · DeepSeek',
-    english: 'Jenny · 英语'
+    doubao: '豆包 Vivi · 自然女声（付费 · 约 ¥0.09–0.17/条）',
+    'doubao-male': '豆包云舟 · 自然男声（付费 · 约 ¥0.09–0.17/条）',
+    warm: '晓晓 · 温柔女声（微软 · 免费）',
+    bright: '晓伊 · 明快女声（微软 · 免费）',
+    calm: '云扬 · 沉稳男声（微软 · 免费）',
+    young: '云希 · 活力男声（微软 · 免费）',
+    bold: '云健 · 有力男声（微软 · 免费）',
+    duo: '晓晓 × 云希 · 双人（微软 · 免费）',
+    local: '本地女声 · 离线（免费）',
+    stella: '海星 · DeepSeek（付费 · 约 ¥0.15/条）',
+    tide: '暗潮 · DeepSeek（付费 · 约 ¥0.15/条）',
+    english: 'Jenny · 英语（微软 · 免费）',
+    mute: '无配音'
+}
+// 用户上次选的音色（本机 localStorage）；从未选过才用豆包 Vivi。
+function preferredVoice() {
+    const v = get('voicePref', '')
+    return v in voices && v !== 'english' ? v : 'doubao'
 }
 for (const k of ['speaker', 'defaultVoice'])
     for (const [id, s] of Object.entries(voices))
         if (k === 'speaker' || id !== 'english') $(k).add(new Option(s, id))
+// 首页「默认配音」初始选中用户上次的偏好，未选过则豆包 Vivi
+// （新建项目用它；已有草稿打开时按草稿自己的 speaker 显示）。
+$('defaultVoice').value = preferredVoice()
 
 function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
-    if (v.startsWith('doubao')) return '优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（计入预算上限）；未配置或失败时自动回退免费晓晓。'
+    if (v.startsWith('doubao')) return '豆包付费音色（未选过音色时新建项目默认 Vivi，选择会被记住）。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；未配置、超预算或失败时自动回退免费晓晓。'
     return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
@@ -442,6 +456,7 @@ handle('mic', () => {
     $('mic').style.color = 'red'
 })
 for (const id of ['note', 'scope', 'seconds', 'defaultVoice', 'autoPhotos']) $(id).oninput = privacy
+$('defaultVoice').onchange = () => store('voicePref', $('defaultVoice').value)
 $('engine').onchange = () => {
     if ($('engine').value === 'local') {
         $('defaultVoice').value = 'local';
@@ -487,6 +502,7 @@ function install(doc, saved = false, index = 0) {
     d = project
     if (d.voice === false) d.speaker = 'mute';
     else if (!doc.speaker && doc.kind === 'flight') d.speaker = 'local'
+    else if (!doc.speaker) d.speaker = preferredVoice()
     delete d.voice
     at = d.scenes[index] ? index : 0
     d.sources ??= [];
@@ -1161,6 +1177,7 @@ for (const id of opts) $(id).onchange = () => {
     const el = $(id)
     drafts.edit(at)
     d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed', 'musicLevel'].includes(id) ? Number(el.value) : el.value
+    if (id === 'speaker' && d.speaker !== 'english' && d.speaker !== 'original') store('voicePref', d.speaker)
     if (id === 'bilingual' && d.bilingual) {
         d.captions = true;
         $('captions').checked = true
@@ -1241,6 +1258,28 @@ handle('listen', async () => {
         await a.play()
     } finally {
         b.lastChild.textContent = '试听当前镜头';
+        b.disabled = false
+    }
+})
+handle('voiceTry', async () => {
+    const v = $('defaultVoice').value
+    if (v === 'mute') throw Error('请先选择音色。')
+    const b = $('voiceTry'),
+        a = $('voiceAudio');
+    b.disabled = true
+    b.lastChild.textContent = '正在合成…'
+    try {
+        const result = await api('listen', {
+            speaker: v === 'duo' ? 'warm' : v,
+            text: '你好，我是映知的配音。为什么彩虹是弯的？因为阳光在雨滴里折射了两次。',
+            speed: 1
+        })
+        release(a);
+        a.src = URL.createObjectURL(result);
+        a.hidden = false;
+        await a.play()
+    } finally {
+        b.lastChild.textContent = '试听音色';
         b.disabled = false
     }
 })
