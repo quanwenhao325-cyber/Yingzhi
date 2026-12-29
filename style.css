@@ -982,6 +982,7 @@ dialog {
     width: min(435px, 94%);
     padding: 25px;
     max-height: 90vh;
+    overflow-y: auto;
     color: var(--ink)
 }
 
