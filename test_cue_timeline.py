@@ -115,3 +115,31 @@ class Cues(TestCase):
                 self.assertIn("折射",words)
                 self.assertNotIn("反射",words)
                 self.assertNotIn("再折射",words)
+
+    def test_manual_shift_moves_whole_diagram_and_number_not_the_original_track(self):
+        d = fixture(cueShift=-.2, text="折射，反射，再折射。42度。")
+        data = track([(1,"折射，"),(3,"反射，"),(7,"再折射。"),(8,"42度。")])
+        original = data["starts"].copy()
+        for source in (data, None):
+            shifted = art.scene_cue(d, 1, 10, source)
+            normal = art.scene_cue(fixture(), 1, 10, source)
+            for a, b in zip(shifted["steps"], normal["steps"]):
+                self.assertAlmostEqual(a, b-.2)
+                self.assertAlmostEqual(art.diagram_insert_alpha(d,1,(a+.01)/10,10,shifted),1)
+            if source:
+                self.assertAlmostEqual(shifted["number"], 8.06)
+        self.assertEqual(data["starts"], original)
+
+    def test_manual_shift_clamps_at_edges_and_preserves_step_spacing(self):
+        import story
+        data = track([(.03,"折射，"),(3,"反射，"),(9.2,"再折射。")], intro=0)
+        for value in (-1, 1):
+            d = story.check(fixture(cueShift=value))
+            cue = art.scene_cue(d,1,10,data)
+            self.assertGreaterEqual(cue["steps"][0],0)
+            self.assertLessEqual(cue["steps"][-1],10-timeline.MIN_STEP)
+            self.assertAlmostEqual(cue["steps"][-1]-cue["steps"][0],9.17)
+            self.assertGreaterEqual(cue["window"][1]-cue["steps"][-1],.6)
+        for invalid in (None, False, "1", -2, 1.05, float("nan")):
+            with self.assertRaises(ValueError):
+                story.check(fixture(cueShift=invalid))

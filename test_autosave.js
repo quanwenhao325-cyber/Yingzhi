@@ -267,3 +267,17 @@ test('画面页区分词级、分句与估算时间', () => {
     assert.match(describe(s,{...cue,mode:'word'}),/词级时间/)
     assert.equal(describe(s,null),'')
 })
+
+test('本镜微调限幅、可恢复自动，时间报告显示调整状态', () => {
+    const {context,element} = loadEditor()
+    vm.runInContext("d={scenes:[{diagram:'flow',labels:['收音']},{}]}; at=0; drafts.edit=()=>{}; invalidate=()=>{}",context)
+    const field = element('cueShift')
+    for (const [value,expected] of [['-0.2',-.2],['3',1],['-3',-1],['',0]]) {
+        field.oninput({target:{value}})
+        field.onchange()
+        assert.equal(field.value,expected)
+        const report = vm.runInContext("cueDescription(d.scenes[0],{mode:'phrase',steps:[1]})",context)
+        assert.equal(report.includes('微调'),Boolean(expected))
+    }
+    assert.equal(vm.runInContext("d.scenes.some(s=>'cueShift' in s)",context),false)
+})

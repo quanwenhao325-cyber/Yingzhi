@@ -1221,6 +1221,7 @@ function cueDescription(scene, cue) {
     }
     if (cue?.figure && Number.isFinite(cue.number))
         parts.push('数字 ' + cue.figure + ' · ' + cue.number.toFixed(2) + ' 秒（' + mode[cue.number_mode] + '）')
+    if (parts.length && scene.cueShift) parts.push('以上时间已计入本镜微调，镜头边缘会自动限幅')
     return parts.length ? '本镜开始后 · ' + parts.join('。') : ''
 }
 
@@ -1234,6 +1235,8 @@ function select(i) {
     $('graphLabel').hidden = $('labelsLabel').hidden = d.kind !== 'notes' && s.shot !== 99
     $('diagram').value = s.diagram || 'flow';
     $('labels').value = (s.labels || []).join('，');
+    $('cueShiftLabel').hidden = d.kind !== 'notes'
+    $('cueShift').value = s.cueShift || 0
     const info = d.movie && d.kind === 'notes' ? cueDescription(s, d.cueReport?.[i]) : ''
     $('cueInfo').textContent = info
     $('cueInfo').hidden = !info
@@ -1271,6 +1274,7 @@ for (const [id, field] of Object.entries({
         translation: 'en',
         diagram: 'diagram',
         labels: 'labels',
+        cueShift: 'cueShift',
         hold: 'hold',
         role: 'role'
     })) {
@@ -1281,11 +1285,18 @@ for (const [id, field] of Object.entries({
             d.scenes[at].edited = true;
             d.caveat = '旁白已经手动修改，请重新核实出处。'
         }
-        d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
+        if (id === 'cueShift') {
+            const shift = Math.min(1, Math.max(-1, Number(val) || 0))
+            if (shift) d.scenes[at].cueShift = shift
+            else delete d.scenes[at].cueShift
+        } else {
+            d.scenes[at][field] = id === 'labels' ? val.split(/[，,]/).filter(Boolean).slice(0, 3) : id === 'hold' ? Math.min(12, Math.max(0, +val)) : val
+        }
         if (id === 'script') drawEvidence()
         invalidate()
     }
 }
+$('cueShift').onchange = () => { $('cueShift').value = d.scenes[at].cueShift || 0 }
 $('name').oninput = e => {
     drafts.edit(at, 'name')
     d.topic = e.target.value;

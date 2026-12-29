@@ -487,7 +487,7 @@ def diagram_insert_alpha(d, i, p, duration, cue=None):
     """
     if not insert_eligible(d, i, duration):
         return 0.0
-    if cue and cue["insert"] and cue["mode"] != "even":
+    if cue and cue["insert"] and (cue["mode"] != "even" or d["scenes"][i].get("cueShift")):
         a, b = cue["window"]
         t = p * duration
         return max(0, min(1, 1 + (t-a)/.35, 1 + (b-t)/.35))

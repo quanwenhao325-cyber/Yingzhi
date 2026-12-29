@@ -97,8 +97,20 @@ def plan(scene, data, duration, insert, figure="", rewrite=str):
     if figure and not numbers:
         # Do not guess a fixed time for an unmatched spoken number.
         figure = ""
+    number = numbers[0] if numbers else duration * .30
+    # Nudge the whole diagram together. Moving each step independently
+    # against the edges could collapse two adjacent highlights into one.
+    shift = scene.get("cueShift", 0)
+    if shift and starts:
+        delta = min(max(shift, -starts[0]), max(0, duration - MIN_STEP - starts[-1]))
+        starts = [value + delta for value in starts]
+        left += delta
+        if insert:
+            right = min(duration, right + delta)
+    if shift and figure:
+        number = max(0, min(number + shift, duration - MIN_STEP))
     return dict(steps=starts, mode=mode, window=[left, right], insert=insert,
-                number=numbers[0] if numbers else duration * .30,
+                number=number,
                 number_mode=number_mode, figure=figure)
 
 
