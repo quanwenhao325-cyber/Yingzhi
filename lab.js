@@ -610,7 +610,73 @@ function evidenceLang(text) {
 function evidenceIsHook(scene) {
     const text = String(scene.text ?? '')
     if (evidenceNumbers(text).size) return false
+    // A question that smuggles in a causal/factual assertion is not a hook.
+    if (/因为|所以|导致|其实是|正是|就是因为|原因是/.test(text)) return false
     return scene.role === 'ask' || /[？?]/.test(text)
+}
+
+// 语义校验：文字重叠查不了的错误——单位伪冲突、表述比来源更肯定、
+// 无来源因果填充句、以个例代普遍。只标记请人工抽查，不自动改稿。
+const SEMANTIC_UNITS = [
+    ['毫米', 'len', 1], ['mm', 'len', 1], ['厘米', 'len', 10], ['cm', 'len', 10],
+    ['公里', 'len', 1e6], ['km', 'len', 1e6], ['米', 'len', 1000],
+    ['毫克', 'mass', 0.001], ['mg', 'mass', 0.001], ['克', 'mass', 1],
+    ['公斤', 'mass', 1000], ['千克', 'mass', 1000], ['kg', 'mass', 1000],
+    ['吨', 'mass', 1e6], ['秒', 'time', 1], ['分钟', 'time', 60],
+    ['小时', 'time', 3600], ['天', 'time', 86400]
+]
+
+function semanticClaims(text) {
+    const out = []
+    const pattern = /(\d+(?:\.\d+)?)\s*(毫米|厘米|公里|千克|公斤|毫克|分钟|小时|米|克|吨|秒|天|mm|cm|km|kg|mg)/g
+    for (const m of String(text ?? '').matchAll(pattern)) {
+        const unit = SEMANTIC_UNITS.find(([name]) => name === m[2])
+        if (unit) out.push({
+            raw: m[0].replace(/\s+/g, ''), value: parseFloat(m[1]),
+            dim: unit[1], base: parseFloat(m[1]) * unit[2]
+        })
+    }
+    return out
+}
+
+function semanticFlags(scene, sources, topic = '') {
+    const text = String(scene.text ?? '')
+    const refs = (scene.refs || []).filter(n => sources?.[n - 1])
+    const sourceText = refs.map(n => sources[n - 1].text).join('\n')
+    const flags = []
+    if (/说法不一|不一致|有争议|不同说法|相差|冲突|各执一词/.test(text)) {
+        const claims = semanticClaims(text)
+        for (let i = 0; i < claims.length; i++)
+            for (let j = i + 1; j < claims.length; j++) {
+                const a = claims[i], b = claims[j]
+                if (a.dim === b.dim && a.raw !== b.raw && a.base > 0 &&
+                    Math.abs(a.base - b.base) / a.base < 0.01)
+                    flags.push('疑似单位伪冲突：「' + a.raw + '」与「' + b.raw + '」换算后其实相等')
+            }
+    }
+    const strong = text.match(/必然|一定会|绝对|证明了|证实了|毫无疑问|肯定是/)
+    if (strong && sourceText && /可能|或许|研究表明|初步|尚不|有待|倾向于/.test(sourceText) &&
+        !sourceText.includes(strong[0]))
+        flags.push('表述比来源更肯定（「' + strong[0] + '」），来源只说了可能/研究表明')
+    if (sourceText) {
+        const sourceGrams = evidenceGrams(sourceText)
+        for (const sentence of text.split(/[。！？；]/)) {
+            if (sentence.length < 12 || !/因为|所以|导致|原因是|因此|热量/.test(sentence)) continue
+            const grams = [...evidenceGrams(sentence)]
+                .filter(g => ![...g].every(ch => EVIDENCE_STOP.has(ch)))
+            const hits = grams.filter(g => sourceGrams.has(g)).length
+            if (grams.length >= 8 && hits / grams.length < 0.08)
+                flags.push('因果句在引用来源中找不到对应：「' + sentence.trim().slice(0, 24) + '…」')
+        }
+    }
+    const brands = {}
+    for (const m of text.matchAll(/\b[A-Z][a-zA-Z]{2,}\b/g))
+        brands[m[0]] = (brands[m[0]] || 0) + 1
+    for (const [brand, count] of Object.entries(brands))
+        if (count >= 2 && !String(topic).includes(brand) &&
+            /手机|所有|普遍|一般|通常|大家|人们/.test(text))
+            flags.push('可能以个例代普遍：本镜多次提到 ' + brand + '，但以普遍口吻陈述')
+    return flags
 }
 
 function bestEvidenceSentence(sceneText, sourceText) {
@@ -636,7 +702,40 @@ function bestEvidenceSentence(sceneText, sourceText) {
     return best
 }
 
-function sceneEvidence(scene, sources) {
+function projectSemanticFlags(project) {
+    // Summary/caveat pseudo-conflicts and single-case source dominance are
+    // project-level problems no single scene owns.
+    const flags = []
+    for (const field of ['summary', 'caveat']) {
+        const text = String(project?.[field] ?? '')
+        if (!/说法不一|不一致|有争议|不同说法|相差|冲突/.test(text)) continue
+        const claims = semanticClaims(text)
+        for (let i = 0; i < claims.length; i++)
+            for (let j = i + 1; j < claims.length; j++) {
+                const a = claims[i], b = claims[j]
+                if (a.dim === b.dim && a.raw !== b.raw && a.base > 0 &&
+                    Math.abs(a.base - b.base) / a.base < 0.01)
+                    flags.push('疑似单位伪冲突：「' + a.raw + '」与「' + b.raw + '」换算后其实相等')
+            }
+    }
+    const sources = project?.sources || []
+    if (sources.length >= 3) {
+        const brands = {}
+        for (const source of sources)
+            for (const brand of new Set(
+                String(source.title ?? '').match(/\b[A-Z][a-zA-Z]{2,}\b/g) || []))
+                brands[brand] = (brands[brand] || 0) + 1
+        for (const [brand, count] of Object.entries(brands))
+            if (count >= Math.ceil(sources.length / 2) &&
+                !String(project.topic ?? '').includes(brand))
+                flags.push('来源以 ' + brand + ' 个例为主（' + count + '/' +
+                    sources.length + ' 份），注意不要以个例代普遍')
+    }
+    return [...new Set(flags)]
+}
+
+function sceneEvidence(scene, sources, topic = '') {
+    const flags = semanticFlags(scene, sources, topic)
     const refs = (scene.refs || []).filter(n => sources?.[n - 1])
     const numbers = evidenceNumbers(scene.text)
     if (evidenceIsHook(scene)) return {
@@ -650,13 +749,15 @@ function sceneEvidence(scene, sources) {
                 evidenceLang(sources[n - 1].text) !== 'mixed' &&
                 evidenceLang(scene.text) !== evidenceLang(sources[n - 1].text)
         })),
-        missingNumbers: []
+        missingNumbers: [],
+        flags
     }
     if (!refs.length) return {
         state: 'none',
         score: 0,
         items: [],
-        missingNumbers: [...numbers]
+        missingNumbers: [...numbers],
+        flags
     }
     const sceneLang = evidenceLang(scene.text)
     const items = refs.map(n => {
@@ -676,19 +777,22 @@ function sceneEvidence(scene, sources) {
         state: 'cross',
         score,
         items,
-        missingNumbers
+        missingNumbers,
+        flags
     }
     if (missingNumbers.length) return {
         state: 'low',
         score,
         items,
-        missingNumbers
+        missingNumbers,
+        flags
     }
     if (score >= EVIDENCE_LOW) return {
-        state: 'ok',
+        state: flags.length ? 'weak' : 'ok',
         score,
         items,
-        missingNumbers
+        missingNumbers,
+        flags
     }
     // 改写句降级：数字全部有据，且实词（去停用字二元组）在来源中有一定命中。
     const grams = evidenceGrams(scene.text)
@@ -700,7 +804,8 @@ function sceneEvidence(scene, sources) {
         score,
         items,
         missingNumbers,
-        hits
+        hits,
+        flags
     }
 }
 
@@ -725,12 +830,15 @@ function highlightEvidence(sentence, matched) {
 
 function drawEvidence() {
     if (!d) return
-    const checks = d.scenes.map(s => sceneEvidence(s, d.sources))
+    const checks = d.scenes.map(s => sceneEvidence(s, d.sources, d.topic))
     const count = state => checks.filter(c => c.state === state).length
     const risky = count('low') + count('none')
     const parts = ['共 ' + d.scenes.length + ' 镜']
     if (risky) parts.push(risky + ' 镜需核对')
     if (count('weak')) parts.push(count('weak') + ' 镜弱对应请抽查')
+    const flagCount = checks.reduce((n, c) => n + (c.flags?.length || 0), 0) +
+        projectSemanticFlags(d).length
+    if (flagCount) parts.push(flagCount + ' 处语义提示')
     if (count('cross')) parts.push(count('cross') + ' 镜无法自动核对')
     $('evidenceSummary').textContent = !d.sources?.length ?
         '无联网引用，旁白需自行核实' :
@@ -751,11 +859,13 @@ function drawEvidence() {
             '与来源原文重叠很低，可能无直接依据，请人工核对这一镜的论断。') + '</p>',
         ok: ''
     }[check.state] || ''
+    const flagBanner = check.flags?.length ?
+        '<p class="evidence-warn">语义校验提示：' + check.flags.map(esc).join('；') + '。请人工确认。</p>' : ''
     if (check.state === 'none') {
         fill($('evidence'), head + '<p class="evidence-warn">这一镜没有引用来源，论断无出处可核对。发布前请补充来源或删除未经核实的内容。</p>')
         return
     }
-    fill($('evidence'), head + banner + check.items.map(item =>
+    fill($('evidence'), head + banner + flagBanner + check.items.map(item =>
         '<div class="src"><small>[' + item.n + '] ' + esc(item.source.via || '原文') +
         (item.cross ? ' · 跨语言来源，无法自动比对' :
             ' · 与旁白重叠 ' + Math.round(item.score * 100) + '%') + '</small><br>' +
