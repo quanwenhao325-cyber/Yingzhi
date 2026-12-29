@@ -212,3 +212,47 @@ test('编辑器写满后显示导出入口，备份含未落盘的旁白，重�
     assert.equal(listeners.has('beforeunload'), false)
     assert.equal(JSON.parse(storage.value)[0].scenes[0].text, '待备份')
 })
+
+function finishScenario(active, shelf, snapshot) {
+    const {context} = loadEditor()
+    let saved = JSON.stringify(shelf)
+    Object.assign(context, {
+        current: active, snapshot, crypto: {randomUUID: () => 'copy'},
+        localStorage: {getItem: () => saved, setItem: (_, value) => saved=value},
+        window: {addEventListener(){}, removeEventListener(){}}
+    })
+    vm.runInContext(`
+        notify = editor = showJobNotice = () => {}
+        d = current
+        drafts.open(d, true)
+        finishJob('movieA', {project:snapshot, cuts:[0,4], fallbacks:[{scene:1,part:2}]})
+    `, context)
+    return JSON.parse(saved)
+}
+
+test('跟踪另一个作品的任务时同名或异名都不会把旧片放进当前草稿', () => {
+    for (const topic of ['同名作品', '另一作品']) {
+        const active = {...project('B'),topic}
+        const saved = finishScenario(active, [active, project('A')], project('A'))
+        assert.equal(active.movie, undefined)
+        assert.equal(saved.find(x=>x.id==='B').movie, undefined)
+        assert.equal(saved.find(x=>x.id==='A').movie, 'movieA')
+    }
+})
+
+test('继续旧版时保留同一作品的新旁白和其他标签页的编辑', () => {
+    const edited = {...project('A'),scenes:[{text:'改写版'}]}
+    for (const active of [edited, project('A')]) {
+        const saved = finishScenario(active, [edited], project('A'))
+        assert.equal(saved[0].id, 'copy')
+        assert.equal(saved[0].scenes[0].text, 'A')
+        assert.equal(saved[0].movie, 'movieA')
+        assert.deepEqual(saved[1], edited)
+    }
+})
+
+test('相同快照正常保存并带回替代段记录', () => {
+    const [completed] = finishScenario(project('A'), [project('A')], project('A'))
+    assert.equal(completed.movie, 'movieA')
+    assert.equal(completed.voiceWarnings[0].part, 2)
+})

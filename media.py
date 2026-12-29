@@ -265,7 +265,7 @@ def configure_image(data):
         # 沿用已保存的同服务商密钥（界面不回显，改模型/单价不必重填）；
         # 换服务商时不串用旧密钥，环境变量同服务商时也可沿用。
         current = _resolve_image_config()
-        if current and current["provider"] == provider:
+        if current and current["provider"] == provider and current["endpoint"] == endpoint:
             key = current["key"]
     if not re.fullmatch("[!-~]{8,512}", key):
         raise ValueError("请输入有效的生图 API Key（仅保留在本地服务内存）。")

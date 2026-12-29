@@ -66,6 +66,7 @@ def run(key, project):
             cache=store.cache_dir(job["revision"]),
             revision=job["revision"],
             cancelled=entry["cancel"].is_set,
+            on_fallback=job["fallbacks"].append if job["draftFallback"] else None,
         )
         if entry["cancel"].is_set():
             raise RenderCancelled("渲染已取消")
@@ -99,7 +100,7 @@ def run(key, project):
         guard.release()
 
 
-def start_job(project, key=None):
+def start_job(project, key=None, *, draft_fallback=False):
     """Start (or resume) a render. Caller must hold ``guard``."""
     key = key or uuid.uuid4().hex
     job = store.load(key) or {}
@@ -110,6 +111,8 @@ def start_job(project, key=None):
         message="初始化本地引擎",
         topic=str(project.get("topic", ""))[:160],
         revision=revision(project),
+        draftFallback=draft_fallback,
+        fallbacks=[],
         project=project,
         created=job.get("created") or time.time(),
         updated=time.time(),
@@ -247,7 +250,7 @@ class Web(BaseHTTPRequestHandler):
                 job = entry["job"] if entry else store.load(key)
                 if not job:
                     return self.send({"error": "没有找到这个渲染任务。"})
-                return self.send(summary(job))
+                return self.send(job if job["status"] == "done" else summary(job))
             if re.fullmatch(r"/media/(hole|flight|[0-9a-f]{32})\.(mp4|srt|m4a)", path):
                 p = (
                     ROOT / "demo"
@@ -367,7 +370,7 @@ class Web(BaseHTTPRequestHandler):
                 except Exception:
                     guard.release()
                     raise
-                job = start_job(project, key=key)
+                job = start_job(project, key=key, draft_fallback=job.get("draftFallback") is True)
                 return self.send({**summary(job), "project": project})
             if self.path == "/listen":
                 if data.get("speed", 1) not in (0.85, 1, 1.15):
@@ -479,7 +482,7 @@ class Web(BaseHTTPRequestHandler):
                         "已有任务在渲染中，请等它完成或先取消它，再开始新的渲染。"
                     )
                 try:
-                    job = start_job(d)
+                    job = start_job(d, draft_fallback=data.get("draftFallback") is True)
                 except Exception:
                     guard.release()
                     raise

@@ -66,7 +66,7 @@ const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'musicLeve
 const defaults = {
     // 新建项目默认豆包 Vivi；已有草稿自带 speaker，install 时
     // 用草稿值覆盖此默认，不会被强行改掉。未配置密钥/超预算/
-    // 调用失败时后端自动回退免费晓晓，不中断渲染。
+    // 正式渲染保持选定音色；草稿允许显式选择备用声音。
     speaker: 'doubao',
     ratio: '16:9',
     style: 'auto',
@@ -263,7 +263,7 @@ function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
-    if (v.startsWith('doubao')) return '豆包付费音色（未选过音色时新建项目默认 Vivi，选择会被记住）。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；未配置、超预算或失败时自动回退免费晓晓。'
+    if (v.startsWith('doubao')) return '豆包付费音色（未选过音色时新建项目默认 Vivi，选择会被记住）。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；正式合成与试听遇到失败时停止，可选择免费音色或勾选草稿替代。'
     return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
@@ -275,7 +275,7 @@ function privacy() {
     const n = +$('seconds').value || 60,
         flash = config?.status.model === 'deepseek-flash'
     const maxin = ($('scope').value === 'deep' ? 21000 : 11000) + 1000
-    const approx = ((flash ? 2 : 9) * maxin * Math.ceil(n / 182) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
+    const approx = ((flash ? 2 : 9) * maxin * Math.ceil(Math.max(3, Math.round(n / 11)) / 14) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
     $('privacy').textContent = (ds ? (note ? '将发送导入资料。' : '') + 'DeepSeek 约 ¥' + approx.toFixed(2) + ' / 稿，实际按量计费。' : note || engine === 'local' ? '资料在本地摘录。' : '百科原文摘录，AI 讲解可切换 DeepSeek。') + voiceNote($('defaultVoice').value)
     $('photoPref').hidden = !config?.version || !!note || engine === 'local'
     if (!$('photoPref').hidden && $('autoPhotos').checked) $('privacy').textContent += ' 仅用关键词联网配图，可在偏好中关闭。'
@@ -306,7 +306,7 @@ function status(state) {
         $('doubaoPrice').value = db.price_yuan_per_10k
         $('doubaoState').textContent = db.configured ?
             '已配置 · 豆包语音合成 2.0 · 约 ¥' + Number(db.price_yuan_per_10k).toFixed(1) + '/万计费字符（估算，计入上方预算）' + (db.source === 'env' ? ' · 来自环境变量' : '') :
-            '尚未配置。开通豆包语音并填 API Key 后保存，即可选用豆包音色；未配置时自动回退免费晓晓。'
+            '尚未配置。开通豆包语音并填 API Key 后保存，即可选用豆包音色；未配置可改选本地或免费音色。'
     }
     privacy()
 }
@@ -515,6 +515,7 @@ function install(doc, saved = false, index = 0) {
 }
 
 function resetProjectView() {
+    $('draftFallback').checked = false
     clearTimeout(previewTimer)
     clearTimeout(cueTimer)
     cueSeq++
@@ -669,14 +670,47 @@ function evidenceGrams(text) {
     return grams
 }
 
-function evidenceNumbers(text) {
-    // 只认阿拉伯数字（含小数、千分位、百分比）；中文数词歧义大，不参与判定。
-    const out = new Set()
-    for (const m of String(text ?? '').match(/\d[\d,]*(?:\.\d+)?%?/g) || []) {
-        const value = parseFloat(m.replace(/,/g, ''))
-        if (Number.isFinite(value)) out.add(String(value))
+// 一条量值保留符号、量纲和区间。只换算已知单位，未知单位不做猜测。
+const SEMANTIC_UNITS = [
+    ['毫米', 'len', 1], ['mm', 'len', 1], ['厘米', 'len', 10], ['cm', 'len', 10],
+    ['公里', 'len', 1e6], ['千米', 'len', 1e6], ['km', 'len', 1e6], ['米', 'len', 1000],
+    ['毫克', 'mass', .001], ['mg', 'mass', .001], ['克', 'mass', 1],
+    ['公斤', 'mass', 1000], ['千克', 'mass', 1000], ['kg', 'mass', 1000],
+    ['吨', 'mass', 1e6], ['秒', 'time', 1], ['分钟', 'time', 60],
+    ['小时', 'time', 3600], ['天', 'time', 86400], ['°C', 'celsius', 1],
+    ['℃', 'celsius', 1], ['°F', 'fahrenheit', 1], ['℉', 'fahrenheit', 1],
+    ['%', 'ratio', .01], ['‰', 'ratio', .001], ['°', 'angle', 1], ['度', 'angle', 1],
+    ['倍', 'factor', 1], ['年', 'year', 1], ['赫兹', 'frequency', 1], ['Hz', 'frequency', 1]
+]
+const quantityValue = '[+＋−-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?'
+const quantityUnits = SEMANTIC_UNITS.map(x => x[0]).sort((a,b) => b.length - a.length).join('|')
+const quantityPattern = new RegExp('(' + quantityValue + ')(?:\\s*[~～到至—–]\\s*(' +
+    quantityValue + '))?\\s*(万亿|亿|万)?(' + quantityUnits + ')?', 'g')
+
+function semanticClaims(text) {
+    const out = []
+    for (const m of String(text ?? '').matchAll(quantityPattern)) {
+        const [, dim, scale] = SEMANTIC_UNITS.find(([name]) => name === m[4]) || ['', '', 1]
+        const factor = scale * ({万:1e4, 亿:1e8, 万亿:1e12}[m[3]] || 1)
+        const numeric = str => Number(str.replace(/[,＋]/g,'').replace('−','-'))
+        const value = numeric(m[1])
+        if (Number.isFinite(value)) out.push({
+            raw: m[0].replace(/\s+/g, ''), value, dim, base: value * factor,
+            end: m[2] ? numeric(m[2]) * factor : null, index: m.index
+        })
     }
     return out
+}
+
+function equalQuantity(a, b) {
+    // Only tolerate floating-point roundoff, not a difference in measured values.
+    const same = (x,y) => x === y || (x !== null && y !== null &&
+        Math.abs(x-y) <= Number.EPSILON * Math.max(Math.abs(x),Math.abs(y)))
+    return a.dim === b.dim && same(a.base,b.base) && same(a.end,b.end)
+}
+
+function evidenceNumbers(text) {
+    return new Set(semanticClaims(text).map(q => String(q.value)))
 }
 
 function evidenceLang(text) {
@@ -692,33 +726,11 @@ function evidenceIsHook(scene) {
     if (evidenceNumbers(text).size) return false
     // A question that smuggles in a causal/factual assertion is not a hook.
     if (/因为|所以|导致|其实是|正是|就是因为|原因是/.test(text)) return false
-    return scene.role === 'ask' || /[？?]/.test(text)
+    return /^[^。！？!?；;]+[？?]$/.test(text.trim())
 }
 
 // 语义校验：文字重叠查不了的错误——单位伪冲突、表述比来源更肯定、
 // 无来源因果填充句、以个例代普遍。只标记请人工抽查，不自动改稿。
-const SEMANTIC_UNITS = [
-    ['毫米', 'len', 1], ['mm', 'len', 1], ['厘米', 'len', 10], ['cm', 'len', 10],
-    ['公里', 'len', 1e6], ['km', 'len', 1e6], ['米', 'len', 1000],
-    ['毫克', 'mass', 0.001], ['mg', 'mass', 0.001], ['克', 'mass', 1],
-    ['公斤', 'mass', 1000], ['千克', 'mass', 1000], ['kg', 'mass', 1000],
-    ['吨', 'mass', 1e6], ['秒', 'time', 1], ['分钟', 'time', 60],
-    ['小时', 'time', 3600], ['天', 'time', 86400]
-]
-
-function semanticClaims(text) {
-    const out = []
-    const pattern = /(\d+(?:\.\d+)?)\s*(毫米|厘米|公里|千克|公斤|毫克|分钟|小时|米|克|吨|秒|天|mm|cm|km|kg|mg)/g
-    for (const m of String(text ?? '').matchAll(pattern)) {
-        const unit = SEMANTIC_UNITS.find(([name]) => name === m[2])
-        if (unit) out.push({
-            raw: m[0].replace(/\s+/g, ''), value: parseFloat(m[1]),
-            dim: unit[1], base: parseFloat(m[1]) * unit[2]
-        })
-    }
-    return out
-}
-
 function semanticFlags(scene, sources, topic = '') {
     const text = String(scene.text ?? '')
     const refs = (scene.refs || []).filter(n => sources?.[n - 1])
@@ -729,8 +741,7 @@ function semanticFlags(scene, sources, topic = '') {
         for (let i = 0; i < claims.length; i++)
             for (let j = i + 1; j < claims.length; j++) {
                 const a = claims[i], b = claims[j]
-                if (a.dim === b.dim && a.raw !== b.raw && a.base > 0 &&
-                    Math.abs(a.base - b.base) / a.base < 0.01)
+                if (a.dim && a.raw !== b.raw && equalQuantity(a,b))
                     flags.push('疑似单位伪冲突：「' + a.raw + '」与「' + b.raw + '」换算后其实相等')
             }
     }
@@ -793,8 +804,7 @@ function projectSemanticFlags(project) {
         for (let i = 0; i < claims.length; i++)
             for (let j = i + 1; j < claims.length; j++) {
                 const a = claims[i], b = claims[j]
-                if (a.dim === b.dim && a.raw !== b.raw && a.base > 0 &&
-                    Math.abs(a.base - b.base) / a.base < 0.01)
+                if (a.dim && a.raw !== b.raw && equalQuantity(a,b))
                     flags.push('疑似单位伪冲突：「' + a.raw + '」与「' + b.raw + '」换算后其实相等')
             }
     }
@@ -810,6 +820,49 @@ function projectSemanticFlags(project) {
                 !String(project.topic ?? '').includes(brand))
                 flags.push('来源以 ' + brand + ' 个例为主（' + count + '/' +
                     sources.length + ' 份），注意不要以个例代普遍')
+    }
+    return [...new Set(flags)]
+}
+
+// Keep separate claims separate even when the rest of a scene matches verbatim.
+function checkStatements(text, sources) {
+    const flags = []
+    const clauses = str => String(str || '').split(/[。！？!?；;，\n]/).map(x=>x.trim()).filter(Boolean)
+    const evidence = sources.flatMap(item => clauses(item.source.text))
+    const compact = str => str.replace(/[^\da-zA-Z一-鿿]/g, '')
+    const sourceSet = new Set(evidence.map(compact))
+    const grams = evidenceGrams(sources.map(item => item.source.text).join('\n'))
+    const opposites = [['短','长'],['高','低'],['大','小'],['快','慢'],['多','少'],
+        ['强','弱'],['升高','降低'],['增加','减少'],['上升','下降']]
+    for (const claim of clauses(text)) {
+        const key = compact(claim)
+        if (key.length < 4 || sourceSet.has(key)) continue
+        const reversed = evidence.some(src => {
+            const original = compact(src)
+            if (key.replace(/自己|本身|不|没/g, '') === original.replace(/自己|本身|不|没/g, '') &&
+                key !== original && /不|没/.test(key + original)) return true
+            return opposites.some(([a,b]) => [a,b].some((end,i) =>
+                original.endsWith(end) && key === original.slice(0,-end.length) + [b,a][i]))
+        })
+        if (reversed) flags.push('否定或比较方向可能相反：「' + claim.slice(0,36) + '」')
+        // A quantity somewhere else in the source does not establish who it belongs to.
+        const values = semanticClaims(claim)
+        if (values.length === 1 && values[0].index >= 2) {
+            const subject = compact(claim.slice(0, values[0].index))
+            const matches = evidence.filter(src => compact(src).startsWith(subject))
+                .flatMap(src => semanticClaims(src))
+            if (matches.length && !matches.some(q => equalQuantity(values[0],q)))
+                flags.push('请核对「' + subject.slice(0,20) + '」的数值，来源为 ' +
+                    matches[0].raw + '，旁白为 ' + values[0].raw)
+        }
+    }
+    const sentences = String(text).match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || []
+    for (const sentence of sentences) {
+        if (sentences.length < 2 || /[？?]$/.test(sentence)) continue
+        const words = [...evidenceGrams(sentence)].filter(g =>
+            g.length > 1 && ![...g].every(c => EVIDENCE_STOP.has(c)))
+        if (words.length >= 4 && words.filter(w => grams.has(w)).length <= words.length * .25)
+            flags.push('单句缺少直接对应：「' + sentence.trim().slice(0,36) + '」')
     }
     return [...new Set(flags)]
 }
@@ -849,8 +902,9 @@ function sceneEvidence(scene, sources, topic = '') {
             cross: sceneLang !== 'mixed' && sourceLang !== 'mixed' && sceneLang !== sourceLang
         }
     })
-    const sourceNumbers = new Set(items.flatMap(item => [...evidenceNumbers(item.source.text)]))
-    const missingNumbers = [...numbers].filter(n => !sourceNumbers.has(n))
+    const sourceNumbers = items.flatMap(item => semanticClaims(item.source.text))
+    const missing = semanticClaims(scene.text).filter(q => !sourceNumbers.some(src => equalQuantity(src,q)))
+    const missingNumbers = [...new Set(missing.map(q => String(q.value)))]
     const sameLang = items.filter(item => !item.cross)
     const score = sameLang.length ? Math.max(...sameLang.map(item => item.score)) : 0
     if (!sameLang.length) return {
@@ -860,7 +914,10 @@ function sceneEvidence(scene, sources, topic = '') {
         missingNumbers,
         flags
     }
-    if (missingNumbers.length) return {
+    const issues = checkStatements(scene.text, sameLang)
+    flags.push(...issues)
+    if (missing.length) flags.push('量值或单位需核对：' + missing.map(q => q.raw).join('、'))
+    if (missingNumbers.length || issues.length) return {
         state: 'low',
         score,
         items,
@@ -933,8 +990,8 @@ function drawEvidence() {
         hook: '<p class="evidence-note">开场提问，无事实论断，不计入需核对。</p>',
         cross: '<p class="evidence-note">引用来源与旁白语言不同，无法自动比对重叠，不计入需核对；请对照下方原文人工确认。' +
             (check.missingNumbers?.length ? '旁白数字 ' + check.missingNumbers.join('、') + ' 未在来源中找到，请重点核对。' : '') + '</p>',
-        weak: '<p class="evidence-note">与原文重叠较低，但旁白数字均能在来源中找到、关键词有命中，属弱对应（多为改写），请抽查。</p>',
-        low: '<p class="evidence-warn">' + (check.missingNumbers?.length ?
+        weak: '<p class="evidence-note">部分文字有对应，仍需抽查改写、语气和条件。</p>',
+        low: check.flags?.length ? '' : '<p class="evidence-warn">' + (check.missingNumbers?.length ?
             '旁白数字 ' + check.missingNumbers.join('、') + ' 未在引用来源中找到，请人工核对这一镜的论断。' :
             '与来源原文重叠很低，可能无直接依据，请人工核对这一镜的论断。') + '</p>',
         ok: ''
@@ -1020,11 +1077,17 @@ function syncOptions() {
     $('roleLabel').hidden = d.speaker !== 'duo'
     $('translation').hidden = $('translate').hidden = !d.bilingual && d.speaker !== 'english'
     $('voiceTip').textContent = voiceNote(d.speaker)
+    $('draftOption').hidden = !d.speaker.startsWith('doubao')
+    const warnings = d.movie && Array.isArray(d.voiceWarnings) ? d.voiceWarnings : []
+    $('voiceWarnings').hidden = !warnings.length
+    $('voiceWarnings').textContent = warnings.length ? '草稿使用晓晓替代豆包 · ' +
+        warnings.map(w => '第' + w.scene + '镜第' + w.part + '段').join('、') +
+        '。正式发布前请取消草稿选项并重新生成。' : ''
     $('format').textContent = d.ratio + ' · ' + (d.width === 1280 ? '720p' : '1080p')
     $('player').querySelector('.stage').classList.toggle('portrait', d.ratio !== '16:9')
     const text = d.scenes.map(s => s.text).join('')
     const secs = Math.round(text.length / 4.4 / d.speed + d.scenes.reduce((sum, s) => sum + (s.hold || 0) + .6, 0))
-    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : d.speaker.startsWith('doubao') ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) + '（豆包估算，缓存命中不付费）' : ''
+    const tts = ['stella', 'tide'].includes(d.speaker) ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * .0003).toFixed(2) : d.speaker.startsWith('doubao') ? ' · 全部重新配音约 ¥' + (text.replace(/[一-鿿]/g, 'xx').length * (config.status?.doubao?.price_yuan_per_10k ?? 3) / 10000).toFixed(2) + '（豆包估算，缓存命中不付费）' : ''
     $('estimate').textContent = (d.movie ? '已合成 ' + clock(Math.round(d.cuts.at(-1))) : '约 ' + clock(secs)) + ' · ' + text.length + ' 字' + tts
 }
 
@@ -1067,6 +1130,7 @@ function invalidate(allScenes = false) {
     if (d.movie) {
         delete d.movie;
         delete d.cuts;
+        delete d.voiceWarnings;
         output()
     }
     $('audio').pause();
@@ -1315,6 +1379,44 @@ function showJobNotice(job) {
     box.firstChild.textContent = '《' + (job.topic || '未命名作品') + '》' + job.message + '（' + (job.progress || 0) + '%）'
     $('resumeRender').textContent = job.status === 'running' ? '查看渲染进度' : '继续渲染（复用已完成片段）'
 }
+// The editor may have switched projects or changed since a job was queued.
+// Compare against the server's snapshot, including id, not just the title.
+function sameRenderProject(current, snapshot) {
+    if (!snapshot?.id || current?.id !== snapshot.id) return false
+    const contents = ({movie, cuts, voiceWarnings, saved, ...input}) => JSON.stringify(input)
+    return contents(current) === contents(snapshot)
+}
+
+function finishJob(id, result) {
+    const snapshot = result.project
+    if (!snapshot) throw Error('任务缺少原始草稿，未覆盖当前作品。')
+    const activeMatch = sameRenderProject(d, snapshot)
+    const saved = drafts.shelf().find(x => x.id === snapshot.id)
+    const conflict = saved && !sameRenderProject(saved, snapshot)
+    const complete = project => ({
+        ...project, movie: id, cuts: result.cuts, voiceWarnings: result.fallbacks || []
+    })
+    if (!activeMatch || conflict) {
+        // Never switch away from the active editor, even if saving fails.
+        const copy = complete(snapshot)
+        if (conflict || d.id === snapshot.id || !saved) {
+            copy.id = crypto.randomUUID()
+            copy.topic = uniqueTopic(copy.topic.slice(0, 146) + ' · 渲染版', drafts.shelf().map(x => x.topic))
+        }
+        const archive = new ProjectDrafts(() => {})
+        archive.open(copy)
+        if (!archive.save()) throw Error('作品库空间不足，未写入渲染版。请腾出空间后重试。')
+        notify('渲染完成，已在作品库保存《' + copy.topic + '》，当前草稿未改动。')
+    } else {
+        Object.assign(d, complete(d))
+        at = 0
+        const ok = drafts.save()
+        editor()
+        if (ok) notify(d.voiceWarnings.length ? '草稿已保存，含晓晓替代配音，请检查提示。' : '成片已保存到作品库，可以播放或导出。')
+    }
+    showJobNotice(null)
+}
+
 async function pollJob(id) {
     while (true) {
         const r = await api('job/' + id)
@@ -1322,13 +1424,7 @@ async function pollJob(id) {
         $('progress').querySelector('progress').value = r.progress || 0;
         $('progress').querySelector('p').textContent = r.message + ' · ' + (r.progress || 0) + '%'
         if (r.status === 'done') {
-            d.movie = id;
-            d.cuts = r.cuts;
-            at = 0;
-            const saved = drafts.save()
-            editor();
-            showJobNotice(null)
-            if (saved) notify('成片已保存到作品库，可以播放或导出。');
+            finishJob(id, r)
             return
         }
         if (r.status === 'cancelled' || r.status === 'interrupted') {
@@ -1363,9 +1459,11 @@ async function render() {
     showJobNotice(null)
     $('progress').querySelector('progress').value = 0;
     $('progress').querySelector('p').textContent = '准备开始'
-    const j = await api('render', {
-        project: d
-    })
+    const draftFallback = d.speaker.startsWith('doubao') && $('draftFallback').checked
+    if (draftFallback && !confirm('草稿模式下，失败段的文字将发送给微软在线晓晓配音。允许本次任务这样做吗？')) return
+    if (!drafts.flush()) return
+    $('draftFallback').checked = false
+    const j = await api('render', {project: d, draftFallback})
     await watchJob(j.id)
 }
 handle('render', render)
@@ -1384,14 +1482,9 @@ handle('resumeRender', async () => {
         return
     }
     const r = await api('job/' + job.id + '/resume', {})
-    if (r.project && r.project.topic !== d.topic) install(r.project)
     showJobNotice(null)
     if (r.status === 'done') {
-        d.movie = job.id;
-        d.cuts = r.cuts;
-        drafts.save()
-        editor();
-        notify('成片已保存到作品库，可以播放或导出。');
+        finishJob(job.id, r)
         return
     }
     await watchJob(job.id)

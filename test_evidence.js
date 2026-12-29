@@ -194,3 +194,41 @@ test('来源以单个品牌个例为主被标记', () => {
     })
     assert.ok(flags.some(f => f.includes('Pixel')), flags.join())
 })
+
+function checkPair(source, text, extra = {}) {
+    return sceneEvidence({text, refs: [1], ...extra}, [{text: source}])
+}
+
+test('带符号的量、单位和等值换算分别核对', () => {
+    const src = '样本的平均直径为4毫米。'
+    assert.equal(checkPair(src, '样本的平均直径为4厘米。').state, 'low')
+    assert.equal(checkPair(src, '样本的平均直径为0.4厘米。').state, 'ok')
+    assert.equal(checkPair('气温降到−18℃。', '气温降到18℃。').state, 'low')
+    assert.equal(checkPair('样本质量为1,200毫克。', '样本质量为1.2克。').state, 'ok')
+    assert.equal(checkPair('总用时为2分钟。', '总用时为120秒。').state, 'ok')
+    assert.equal(checkPair('总用时为2分钟。', '总用时为2米。').state, 'low')
+    assert.equal(checkPair('样本占比为-0.5%。', '样本占比为0.5%。').state, 'low')
+    assert.equal(checkPair('水温为3～5℃。', '水温为3～5厘米。').state, 'low')
+    assert.equal(checkPair('水温为3～5℃。', '水温为5℃。').state, 'low')
+    assert.equal(checkPair('总用时为2小时。', '总用时为120分钟。').state, 'ok')
+})
+
+test('相反的意思、互换对象和追加论断不会被高重叠掩盖', () => {
+    const src = '声音不能在真空中传播。'
+    assert.equal(checkPair(src, src).state, 'ok')
+    for (const [a,b] of [
+        [src, '声音能在真空中传播。'],
+        ['在可见光范围内，蓝光的波长比红光短。', '在可见光范围内，蓝光的波长比红光长。'],
+        ['甲组的样本有12个，乙组的样本有38个。','甲组的样本有38个，乙组的样本有12个。'],
+        ['车速比昨天快。','车速比昨天慢。'],
+        ['月球本身不发光。','月球自己发光。你见过月亮吗？'],
+        ['月球绕着地球运动。','月球绕着地球运动。月球自己发光。']
+    ]) {
+        const r = checkPair(a, b)
+        assert.equal(r.state, 'low', b)
+        assert.ok(r.flags.length, b)
+    }
+    assert.equal(checkPair('甲组12个，乙组38个。','乙组38个，甲组12个。').state, 'ok')
+    assert.equal(checkPair('声音不能在真空中传播。','声音能在真空中传播。',{role:'ask'}).state,'low')
+    assert.equal(checkPair('月球绕着地球运动。','月球绕着地球运动。你见过月亮吗？').state, 'ok')
+})
