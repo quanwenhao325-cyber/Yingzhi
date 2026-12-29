@@ -394,6 +394,68 @@ def public(q, scope):
     return found
 
 
+def _squash(s):
+    return re.sub(r"\s+", "", s)
+
+
+def join_summary_content(summary, content):
+    """拼摘要与正文，避免同一段文字重复入库。
+
+    搜索接口的 summary 往往就是 content 的开头或子集，直接相加会让
+    每篇正文重复一遍、白耗写稿 token。
+    """
+    s, c = (summary or "").strip(), (content or "").strip()
+    if not s:
+        return c
+    if not c:
+        return s
+    if _squash(s) in _squash(c):
+        return c
+    if _squash(c) in _squash(s):
+        return s
+    # 摘要尾部与正文开头重叠时只保留一份。
+    for k in range(min(len(s), len(c)), 11, -1):
+        if s[-k:] == c[:k]:
+            return s + c[k:]
+    return s + " " + c
+
+
+def _norm_text(s):
+    return re.sub(r"[^0-9a-z一-鿿]", "", s.lower())
+
+
+def _shingles(s):
+    t = _norm_text(s)
+    return {t[i : i + 12] for i in range(0, max(0, len(t) - 11), 6)}
+
+
+def _same_article(a, b):
+    """同一篇文章的转载判定：标题相同/包含，或正文片段高度重合。"""
+    ta, tb = _norm_text(a["title"]), _norm_text(b["title"])
+    if len(ta) >= 6 and ta == tb:
+        return True
+    if min(len(ta), len(tb)) >= 8 and (ta in tb or tb in ta):
+        return True
+    sa, sb = _shingles(a["text"]), _shingles(b["text"])
+    if not sa or not sb:
+        return False
+    return len(sa & sb) / len(sa | sb) >= 0.45
+
+
+def dedupe_sources(sources):
+    """去掉转载重复来源，保留首次出现的位置与更完整的正文。"""
+    kept = []
+    for src in sources:
+        for i, old in enumerate(kept):
+            if _same_article(old, src):
+                if len(src["text"]) > len(old["text"]):
+                    kept[i] = src
+                break
+        else:
+            kept.append(src)
+    return kept
+
+
 def cloud_search(q, scope):
     nq = q + (" 中文科普 原理" if scope == "zh" else "")
     queries = [nq]
@@ -401,15 +463,18 @@ def cloud_search(q, scope):
         queries.append(
             q + " research evidence review site:edu OR site:gov OR site:nature.com"
         )
+    limit = 10 if scope == "deep" else 6
     out = []
     seen = set()
     for query in queries:
+        if len(out) >= limit + 6:
+            break
         res = request(
             "v1/tools/search",
-            dict(query=query, count=7, need_content=True, ori_question=q),
+            dict(query=query, count=10, need_content=True, ori_question=q),
         )
         for r in res.get("results", []):
-            text = (r.get("summary") or "") + " " + (r.get("content") or "")
+            text = join_summary_content(r.get("summary"), r.get("content"))
             url = safe_url(r.get("url", ""))
             host = urlsplit(url).hostname
             if not url or len(text.strip()) < 45 or host in seen:
@@ -426,11 +491,13 @@ def cloud_search(q, scope):
                     via=host,
                 )
             )
-            if len(out) >= (10 if scope == "deep" else 6):
+            # 多收几个候选，去重后仍能凑满来源数、保留多样性。
+            if len(out) >= limit + 6:
                 break
+    out = dedupe_sources(out)[:limit]
     if not out:
         raise ValueError("DeepSeek 未返回可引用的材料。请调整关键词或切换公开百科。")
-    return out[:10]
+    return out
 
 
 def refs(nums, sources):
@@ -577,7 +644,7 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
     total = math.ceil(count / 14)
     for step in range(total):
         target = round(count * (step + 1) / total) - round(count * step / total)
-        prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。只输出如下 JSON，字段齐全：
+        prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。比较数字前先统一单位、口径和时间再判断是否冲突：0.4 厘米就是 4 毫米，这不是冲突；换算后相同或接近的数字不得写成「说法不一」或「来源冲突」，caveat 里也不得重复这类伪冲突。只有统一单位后仍互相矛盾的数字，才指出冲突。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。旁白字数贴近目标：每镜中文旁白字数应接近给定的每镜中文目标字数（上下浮动不超过约两成），全片总字数贴近全片中文目标总字数，不要明显写短或写长；输出前逐镜自查字数，偏离太多的镜改写到接近目标。只输出如下 JSON，字段齐全：
 {"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
 每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。给3道自测题。"""
         result = ai(
@@ -588,6 +655,7 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
                 材料=citation_context(sources),
                 本段镜头数=target,
                 每镜中文目标字数=max(16, int(seconds * 4 / count)),
+                全片中文目标总字数=int(seconds * 4),
                 本段序号=step + 1,
                 总段数=total,
                 已讲过=[s["title"] for s in scenes],
