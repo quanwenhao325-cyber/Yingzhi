@@ -44,6 +44,19 @@ class SplitTests(unittest.TestCase):
         self.assertEqual("".join(c for c, _ in chunks), text)
 
 
+class ExpressionTests(unittest.TestCase):
+    def test_question_lifts_exclamation_brightens(self):
+        self.assertEqual(speech.expression("彩虹为什么是弯的？"), (0, 4))
+        self.assertEqual(speech.expression("它居然是个圆！"), (2, 3))
+
+    def test_figure_lines_slow_down(self):
+        self.assertEqual(speech.expression("太阳升过42度就看不见了。"), (-2, 0))
+        self.assertEqual(speech.expression("普通的一句话。"), (0, 0))
+
+    def test_bold_voice_available(self):
+        self.assertEqual(speech.ONLINE["bold"][0], "zh-CN-YunjianNeural")
+
+
 class PolishTests(unittest.TestCase):
     def tone(self, db):
         t = np.arange(speech.SR) / speech.SR
