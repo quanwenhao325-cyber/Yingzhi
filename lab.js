@@ -231,6 +231,7 @@ const voices = {
     calm: '云扬 · 沉稳男声',
     young: '云希 · 活力男声',
     bright: '晓伊 · 明快女声',
+    bold: '云健 · 有力男声',
     duo: '晓晓 × 云希 · 双人',
     local: '本地女声 · 离线',
     mute: '无配音',

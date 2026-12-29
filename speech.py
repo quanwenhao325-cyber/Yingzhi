@@ -6,7 +6,7 @@ import research, score, media, speech_cache, pronunciation
 
 SR = 44100
 # Bump when synthesis style changes so stale takes are not reused as if new.
-STYLE = "natural2"
+STYLE = "natural3"
 ONLINE = {
     # -6% measured draggy (~3.7 chars/s with long dead air); -3% keeps the
     # unhurried narration feel without the monotone drag.
@@ -14,8 +14,32 @@ ONLINE = {
     "bright": ("zh-CN-XiaoyiNeural", -3),
     "young": ("zh-CN-YunxiNeural", -4),
     "calm": ("zh-CN-YunyangNeural", -8),
+    # Yunjian is the punchy sports/novel voice: good for hooks and
+    # high-energy topics where Xiaoxiao reads too gentle.
+    "bold": ("zh-CN-YunjianNeural", -2),
     "english": ("en-US-JennyNeural", -5),
 }
+
+
+def expression(chunk):
+    """Per-chunk (rate_delta_percent, pitch_delta_hz) for online voices.
+
+    edge-tts only exposes global rate/pitch per request, but synthesis
+    is already per breath group, so each group can carry its own small
+    push: questions lift, exclamations brighten and hurry slightly,
+    figure-bearing lines slow a touch so the number lands. Deltas stay
+    small -- this is seasoning on a flat engine, not emotion control.
+    """
+    text = chunk.rstrip()
+    rate = pitch = 0
+    if text.endswith(("？", "?")):
+        pitch += 4
+    elif text.endswith(("！", "!")):
+        pitch += 3
+        rate += 2
+    if re.search(r"\d", text):
+        rate -= 2
+    return rate, pitch
 
 
 def voice_for(d, i):
@@ -168,8 +192,9 @@ def polish(a, target_db=-18.5):
     return a
 
 
-async def online(voice, text, rate):
+async def online(voice, text, rate, pitch=0):
     actor, extra = ONLINE[voice]
+    drate, dpitch = expression(text) if voice != "english" else (0, 0)
     # edge-tts ignores proxy environment variables and verifies TLS against
     # certifi only; behind a VPN/proxy with its own CA (SSL_CERT_FILE) the
     # connection fails outright.  Honor both when the environment sets them.
@@ -181,7 +206,8 @@ async def online(voice, text, rate):
     engine = edge_tts.Communicate(
         text,
         actor,
-        rate=f"{round(100 * (rate - 1)) + extra:+d}%",
+        rate=f"{round(100 * (rate - 1)) + extra + drate:+d}%",
+        pitch=f"{pitch + dpitch:+d}Hz",
         boundary="WordBoundary",
         proxy=os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY"),
         connect_timeout=9,
