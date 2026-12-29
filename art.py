@@ -444,6 +444,8 @@ def draw(
     level=0,
     media=None,
     breaks=None,
+    caption_age=None,
+    caption_span=None,
 ):
     k = d["kind"]
     s = d["scenes"][i]
@@ -458,7 +460,8 @@ def draw(
     c.scale(w / ww, h / hh)
     if s.get("photos") or (media is not None and not s.get("fit")):
         film.draw(
-            c, d, i, p, ww, hh, duration, caption, cover, media, breaks, host, level
+            c, d, i, p, ww, hh, duration, caption, cover, media, breaks,
+            host, level, caption_age, caption_span,
         )
         return surf.makeImageSnapshot()
     style = d.get("style", "blue")
@@ -486,7 +489,12 @@ def draw(
     c.scale(mult, mult)
     c.translate(-640, -360)
     if media:
-        scale = min(1150 / media.width(), 486 / media.height())
+        # "Fit" media must stay fully visible, so it only breathes:
+        # a <=3% ease in or out (alternating by scene) inside its box.
+        q = min(1, max(0, p))
+        breathe = q * q * (3 - 2 * q)
+        zoom = 0.97 + 0.03 * (breathe if i % 2 == 0 else 1 - breathe)
+        scale = min(1150 / media.width(), 486 / media.height()) * zoom
         aw = media.width() * scale
         ah = media.height() * scale
         c.drawImageRect(
@@ -509,45 +517,78 @@ def draw(
         host(c, t, level)
         c.restore()
     c.restore()
+    # Same vignette/colour-wash pass as the photo path, under the words.
+    film.texture(c, ww, hh, 0 if cover else t)
     if cover:
         for j in range(96):
             y = hh * 0.52 + j * hh * 0.48 / 96
             box(c, 0, y, ww, hh * 0.48 / 96 + 1, 0, "040613", 0.86 * (j / 96) ** 1.5)
         txt(c, "映 知    /    YINGZHI", ww * 0.06, hh * 0.113, 22, AQUA, True)
+        box(c, ww * 0.06 + 2, hh * 0.135, 84, 5, 2, AQUA)
         txt(c, d["topic"], ww * 0.06, hh * 0.87, 64, INK, True, maxw=ww * 0.88)
+        txt(
+            c,
+            f"科学讲解 · {len(d['scenes'])} 个镜头",
+            ww * 0.06 + 2,
+            hh * 0.925,
+            22,
+            INK,
+            False,
+            a=0.92,
+        )
         return surf.makeImageSnapshot()
     subt = subtitle_lines(s["text"], 16 if long else 26)
     if caption is None:
-        caption = subt[min(int(p * len(subt)), len(subt) - 1)]
+        caption = subt[min(max(0, int(p * len(subt))), len(subt) - 1)]
+    # Staggered title entrance, matching the photo path: eyebrow, then
+    # title, then the accent rule draws itself underneath.
+    brow = film.arrive(t, 0, 0.32)
+    head = film.arrive(t, 0.1, 0.58)
+    rule = film.arrive(t, 0.24, 0.68)
     txt(
         c,
         "映 知    /    " + d.get("topic", "")[:22],
         ww * 0.055,
-        hh * 0.078,
+        hh * 0.078 + 8 * (1 - brow),
         20,
         GOLD,
         True,
+        a=brow,
         maxw=ww * 0.66,
     )
+    title_y = hh * (0.205 if long else 0.162) + 14 * (1 - head)
     txt(
         c,
         s["title"],
         ww * 0.053,
-        hh * (0.205 if long else 0.162) + 12 * (1 - stage.arrive(t, 0, 0.47)),
+        title_y,
         49 if long else 43,
         INK,
         True,
+        a=head,
         maxw=ww * 0.89,
     )
+    box(c, ww * 0.053 + 2, title_y + 16, 76 * rule, 4, 2, GOLD, 0.95)
     if d.get("captions", True) and caption:
-        cy = hh * (0.807 if long else 0.91)
+        age = 9.0 if caption_age is None else caption_age
+        shown = film.arrive(age, 0, 0.3)
+        cy = hh * (0.807 if long else 0.91) + 12 * (1 - shown)
         cw = min(ww * 0.96, font(33, False).measureText(caption) + 54)
-        box(c, ww / 2 - cw / 2, cy - 38, cw, 58, 14, "020714", 0.8)
-        txt(c, caption, ww / 2, cy + 3, 33, INK, False, "center", 1, ww * 0.9)
+        box(c, ww / 2 - cw / 2, cy - 38, cw, 58, 14, "020714", 0.8 * shown)
+        txt(c, caption, ww / 2, cy + 3, 33, INK, False, "center", shown, ww * 0.9)
+        if caption_span:
+            fill = min(1, max(0, age / caption_span))
+            box(
+                c, ww / 2 - cw / 2 + 14, cy + 14, (cw - 28) * fill, 3, 1,
+                GOLD, 0.85 * shown,
+            )
         if d.get("bilingual") and s.get("en"):
             parts = re.split("(?<=[.!?]) +", s["en"].strip())
-            en = parts[min(int(p * len(parts)), len(parts) - 1)]
-            txt(c, en, ww / 2, cy + 43, 23, "ddedff", False, "center", 1, ww * 0.94)
+            en = parts[min(max(0, int(p * len(parts))), len(parts) - 1)]
+            txt(
+                c, en, ww / 2, cy + 43, 23, "ddedff", False, "center",
+                shown, ww * 0.94,
+            )
     if d.get("mode") == "百科摘录" and d.get("sources"):
         via = " · ".join(
             d["sources"][j - 1].get("via", "")
@@ -567,4 +608,5 @@ def draw(
             "right",
             0.85,
         )
+    film.progress(c, ww, hh, i, len(d["scenes"]), p, GOLD)
     return surf.makeImageSnapshot()

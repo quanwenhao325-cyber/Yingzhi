@@ -87,15 +87,16 @@ class FilmTests(unittest.TestCase):
     def test_same_picture_independent_of_page(self):
         d = book()
         d["scenes"][0]["photos"] = photos.local(d["scenes"][0], 0)
-        # Compare even indices so the pan direction is identical.
-        d["scenes"] = [d["scenes"][0]] * 3
+        # Compare indices a full camera-move cycle apart (push/pull/pan/
+        # diagonal), so the move is identical and only the page differs.
+        d["scenes"] = [d["scenes"][0]] * 5
         for ratio in ["16:9", "9:16", "1:1"]:
             d["ratio"] = ratio
             for photo in (True, False):
                 if not photo:
                     d["scenes"][0].pop("photos")
                 a = art.draw(d, 0, 0.15, 320).toarray()
-                b = art.draw(d, 2, 0.15, 320).toarray()
+                b = art.draw(d, 4, 0.15, 320).toarray()
                 np.testing.assert_array_equal(a[:32, -70:], b[:32, -70:])
                 d["scenes"][0]["photos"] = photos.local(d["scenes"][0], 0)
 
