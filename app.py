@@ -229,12 +229,12 @@ class Web(BaseHTTPRequestHandler):
                         featured=json.loads((dest / "featured.json").read_text())
                         if (dest / "featured.json").is_file()
                         else None,
-                        status={**research.status(), "image": media.image_status()},
+                        status={**research.status(), "image": media.image_status(), "doubao": speech.doubao_status()},
                         images=media.image_status()["configured"],
                     )
                 )
             if path == "/status":
-                return self.send({**research.status(), "image": media.image_status()})
+                return self.send({**research.status(), "image": media.image_status(), "doubao": speech.doubao_status()})
             if path == "/pronunciation":
                 return self.send({"entries": pronunciation.load()})
             if path == "/jobs":
@@ -305,14 +305,17 @@ class Web(BaseHTTPRequestHandler):
                     )
             data = json.loads(body)
             if self.path == "/connect":
-                return self.send({**research.connect(data), "image": media.image_status()})
+                return self.send({**research.connect(data), "image": media.image_status(), "doubao": speech.doubao_status()})
             if self.path == "/budget":
                 return self.send(
-                    {**research.set_budget(data), "image": media.image_status()}
+                    {**research.set_budget(data), "image": media.image_status(), "doubao": speech.doubao_status()}
                 )
             if self.path == "/image-config":
                 media.configure_image(data)
-                return self.send({**research.status(), "image": media.image_status()})
+                return self.send({**research.status(), "image": media.image_status(), "doubao": speech.doubao_status()})
+            if self.path == "/doubao-config":
+                speech.configure_doubao(data)
+                return self.send({**research.status(), "image": media.image_status(), "doubao": speech.doubao_status()})
             if self.path == "/pronunciation":
                 return self.send(
                     {"entries": pronunciation.save(data.get("entries", []))}

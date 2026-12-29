@@ -117,14 +117,14 @@ def reserve_external(estimate, label="付费请求"):
     return estimate
 
 
-def settle_external(estimate, usage_key=None):
+def settle_external(estimate, usage_key=None, usage_amount=1):
     """外部付费请求已实际发出并成功返回后结算预留。"""
     global spent_yuan, reserved_yuan
     with lock:
         spent_yuan += estimate
         reserved_yuan = max(0.0, reserved_yuan - estimate)
         if usage_key:
-            usage[usage_key] += 1
+            usage[usage_key] += usage_amount
 
 
 def release_external(estimate):
