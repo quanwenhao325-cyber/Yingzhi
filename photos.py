@@ -152,6 +152,59 @@ def allowed(src):
     )
 
 
+STOPWORDS = {
+    "close",
+    "up",
+    "view",
+    "portrait",
+    "night",
+    "detail",
+    "sky",
+    "light",
+    "world",
+    "in",
+    "the",
+    "with",
+    "wild",
+    "macro",
+    "and",
+    "of",
+    "a",
+    "an",
+}
+
+
+def content_words(q):
+    """查询里的实词（小写）；首词即主体词。"""
+    return [
+        w
+        for w in re.findall(r"[a-z]+", q.lower())
+        if len(w) > 2 and w not in STOPWORDS
+    ]
+
+
+def _title_has(title, word):
+    text = re.sub(r"[_-]+", " ", title.lower())
+    stem = word[:-1] if word.endswith("s") and len(word) > 3 else word
+    return re.search(r"\b" + re.escape(stem) + r"s?\b", text) is not None
+
+
+def relevant(title, q):
+    """相关性下限：标题必须命中查询主体词（首个实词）。
+
+    零命中说明多半是同名异物（tectonic plates 退化成餐盘那类），
+    宁可放弃配图保留图解。无英文实词的查询无法用标题判断，放行。
+    """
+    words = content_words(q)
+    if not words:
+        return True
+    return _title_has(title, words[0])
+
+
+def title_score(title, q):
+    return sum(_title_has(title, w) for w in content_words(q))
+
+
 @lru_cache(maxsize=120)
 def search(q, ratio, bucket):
     if q.lower() in ("aurora borealis", "northern lights", "极光"):
@@ -161,42 +214,20 @@ def search(q, ratio, bucket):
             hits = [
                 p
                 for p in provider(q)
-                if allowed(p["src"]) and valid((p["width"], p["height"]), ratio)
+                if allowed(p["src"])
+                and valid((p["width"], p["height"]), ratio)
+                and relevant(p["title"], q)
             ]
             if hits:
-                return sorted(
-                    hits,
-                    key=lambda p: (
-                        -sum(w.lower() in p["title"].lower() for w in q.split())
-                    ),
-                )
+                return sorted(hits, key=lambda p: -title_score(p["title"], q))
         except (ValueError, TypeError, KeyError, IndexError, httpx.HTTPError):
             continue
-    words = q.split()
-    if 2 <= len(words) <= 4 and q.isascii():
-        for w in reversed(words):
-            if (
-                w.lower()
-                not in (
-                    "close",
-                    "up",
-                    "view",
-                    "portrait",
-                    "night",
-                    "detail",
-                    "sky",
-                    "light",
-                    "world",
-                    "in",
-                    "the",
-                    "with",
-                    "wild",
-                    "macro",
-                )
-                and len(w) > 2
-            ):
-                hits = search(w, ratio, bucket)
-                return hits
+    words = content_words(q)
+    if 2 <= len(q.split()) <= 4 and q.isascii() and words:
+        # 多词查询无相关结果时只退化到主体词（首词）：octopus anatomy
+        # 退到 octopus 能找到章鱼图；退到尾词 anatomy/plates 只会配错图，
+        # 主体词也无相关图时放弃配图、保留图解。
+        return search(words[0], ratio, bucket)
     return []
 
 

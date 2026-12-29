@@ -29,12 +29,61 @@ def pen(h, a=1, w=0):
     return p
 
 
-@lru_cache(None)
-def font(size, b):
-    face = sk.FontMgr.RefDefault().matchFamilyStyle(
-        "PingFang SC", sk.FontStyle.Bold() if b else sk.FontStyle.Normal()
+# 中文字体回退链：Mac 的 PingFang、Windows 的微软雅黑、Linux 的 Noto
+# 依次尝试。只认真正含中文字形的字体——某些系统对不存在的字体名会
+# 静默返回一个无中文字形的默认字体，成片中文全变方框（豆腐块）还不报错。
+CJK_FONT_FAMILIES = (
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "Source Han Sans CN",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "SimHei",
+    "Heiti SC",
+    "STHeiti",
+    "Songti SC",
+)
+
+
+def _has_cjk(face):
+    return face is not None and all(
+        face.unicharToGlyph(ord(ch)) for ch in "中文"
     )
-    return sk.Font(face, size)
+
+
+def _pick_face(b, mgr=None):
+    mgr = mgr or sk.FontMgr.RefDefault()
+    style = sk.FontStyle.Bold() if b else sk.FontStyle.Normal()
+    for family in CJK_FONT_FAMILIES:
+        face = mgr.matchFamilyStyle(family, style)
+        if _has_cjk(face):
+            return face
+    # 回退链没命中时，再扫一遍本机已装字体里名字像 CJK 的。
+    for i in range(mgr.countFamilies()):
+        name = mgr.getFamilyName(i)
+        if re.search(r"CJK|Hei|YaHei|PingFang|Songti|Han Sans|WenQuanYi", name, re.I):
+            face = mgr.matchFamilyStyle(name, style)
+            if _has_cjk(face):
+                return face
+    raise RuntimeError(
+        "未找到可用的中文字体（已尝试 PingFang SC、Microsoft YaHei、"
+        "Noto Sans CJK SC 等），继续渲染成片中文会变成方框，已停止。"
+        "请安装中文字体后重试：macOS 自带 PingFang SC，Windows 自带"
+        "微软雅黑，Linux 可安装 fonts-noto-cjk。"
+    )
+
+
+@lru_cache(None)
+def _face(b):
+    return _pick_face(b)
+
+
+def font(size, b):
+    return sk.Font(_face(b), size)
 
 
 def fit(s, size, maxw, b=True):
