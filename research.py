@@ -23,6 +23,27 @@ SEARCH_YUAN = 0.005
 TTS_YUAN = 0.0003
 
 
+def pacing_targets(seconds, count):
+    """Per-scene narration character targets for a retention-shaped arc.
+
+    Measured on a real export: 225 chars rendered to 50.8s (~4.4 chars/s
+    including pauses), so the old 4.0 chars/s target undershot a 60s
+    request by ~15%. The opening scene is deliberately short (hook first,
+    explanation later) and the closing scene slightly short (callback,
+    no new material); middle scenes share the rest.
+    """
+    total = int(seconds * 4.4)
+    if count <= 1:
+        return [total]
+    weights = [1.0] * count
+    weights[0] = 0.62
+    weights[-1] = 0.85
+    unit = total / sum(weights)
+    targets = [max(16, round(unit * w)) for w in weights]
+    targets[count // 2] += total - sum(targets)
+    return targets
+
+
 def clean_title(title):
     """Repair truncated question titles from the writer model.
 
@@ -691,13 +712,16 @@ def source_plan(data):
 
 
 def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
-    count = max(3, round(seconds / 13))
+    # ~11s per scene: measured exports at 13s/scene felt like a slide
+    # show; shorter scenes keep the picture and the argument moving.
+    count = max(3, round(seconds / 11))
+    targets = pacing_targets(seconds, count)
     scenes = []
     extra = {}
     total = math.ceil(count / 14)
     for step in range(total):
         target = round(count * (step + 1) / total) - round(count * step / total)
-        prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。比较数字前先统一单位、口径和时间再判断是否冲突：0.4 厘米就是 4 毫米，这不是冲突；换算后相同或接近的数字不得写成「说法不一」或「来源冲突」，caveat 里也不得重复这类伪冲突。只有统一单位后仍互相矛盾的数字，才指出冲突。先用一个生活问题吸引注意，再解释机制、举例、回应开头。用普通人会说的短句，避免播报腔、套话、朗读链接。自适应时从直观到深入。中文旁白，别整段照抄。旁白字数贴近目标：每镜中文旁白字数应接近给定的每镜中文目标字数（上下浮动不超过约两成），全片总字数贴近全片中文目标总字数，不要明显写短或写长；输出前逐镜自查字数，偏离太多的镜改写到接近目标。只输出如下 JSON，字段齐全：
+        prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。比较数字前先统一单位、口径和时间再判断是否冲突：0.4 厘米就是 4 毫米，这不是冲突；换算后相同或接近的数字不得写成「说法不一」或「来源冲突」，caveat 里也不得重复这类伪冲突。只有统一单位后仍互相矛盾的数字，才指出冲突。结构按「留住人」写，不按课本写。第一镜是钩子：第一句不超过14个字，必须在三秒内抛出反常识事实、具体数字或一个让人想知道答案的问题，禁止「今天我们来聊聊」「你知道吗」这类空开场，禁止先下定义、先讲背景；钩子只抛悬念、不给答案。中间每镜只推进一个新信息，镜末留一个小悬念或转折（「但真正奇怪的是…」「可这还解释不了…」），让观众想听下一镜；机制、举例穿插其中，从直观到深入。最后一镜回扣开头钩子：用一句话回答第一镜的问题或翻转它，再给一个能带走的生活结论，不引入新概念。用普通人会说的短句，避免播报腔、套话、朗读链接。中文旁白，别整段照抄。旁白字数贴近目标：逐镜中文目标字数列表已给定（第一镜短、中间长、最后一镜略短），每镜上下浮动不超过约一成半，全片总字数贴近全片中文目标总字数；输出前逐镜自查字数，偏离太多的镜改写到接近目标。只输出如下 JSON，字段齐全：
 {"summary":"两句话回答问题","caveat":"限制或不同说法","quiz":[{"q":"自测问题","a":"答案"}],"scenes":[{"title":"12字内","text":"中文讲解","en":"对应英文","refs":[1],"photoQuery":"domestic cat","tone":"wonder","diagram":"flow","labels":["要素1","要素2","要素3"],"role":"ask"}]}。
 每镜 photoQuery 为适合该镜实拍照片检索的1至3个英文单词，保留核心主体，使用常见名词词组，不要人名、隐私、指令、网址。tone 按情绪从 wonder,flow,build,alert,warm,space 选择。每镜 refs 必须是支持该镜内容的来源编号，禁用虚构引用。diagram 从 flow 过程、compare 对照、orbit 关联、wave 波动、focus 重点中选择。labels 提炼2到3个贴合科学关系的中文短词，每个不超过8字。每镜 title 须是完整通顺的短语或问句，输出前逐镜朗读自查，不得漏字（如「颜色为何分开」不能写成「颜色为分开」）。给3道自测题。"""
         result = ai(
@@ -707,8 +731,10 @@ def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
                 讲解层次=depth,
                 材料=citation_context(sources),
                 本段镜头数=target,
-                每镜中文目标字数=max(16, int(seconds * 4 / count)),
-                全片中文目标总字数=int(seconds * 4),
+                逐镜中文目标字数=targets[
+                    round(count * step / total) : round(count * (step + 1) / total)
+                ],
+                全片中文目标总字数=sum(targets),
                 本段序号=step + 1,
                 总段数=total,
                 已讲过=[s["title"] for s in scenes],

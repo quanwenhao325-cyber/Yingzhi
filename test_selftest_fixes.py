@@ -251,10 +251,13 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("统一单位", prompt)
         self.assertIn("0.4 厘米就是 4 毫米", prompt)
         self.assertIn("不得写成「说法不一」", prompt)
-        self.assertIn("每镜中文目标字数", prompt)
+        self.assertIn("逐镜中文目标字数", prompt)
         self.assertIn("全片中文目标总字数", prompt)
-        self.assertEqual(captured["context"]["每镜中文目标字数"], 48)
-        self.assertEqual(captured["context"]["全片中文目标总字数"], 240)
+        self.assertEqual(
+            captured["context"]["逐镜中文目标字数"],
+            research.pacing_targets(60, 5),
+        )
+        self.assertEqual(captured["context"]["全片中文目标总字数"], 264)
 
 
 if __name__ == "__main__":
