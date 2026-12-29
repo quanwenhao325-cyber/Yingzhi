@@ -127,3 +127,70 @@ test('无引用陈述句保持警告', () => {
     assert.equal(sceneEvidence(
         { text: '极光是带电粒子激发大气分子发光。', refs: [] }, [source]).state, 'none')
 })
+
+const semanticFlags = vm.runInContext('semanticFlags', context)
+
+test('单位伪冲突被标记且降级为弱对应', () => {
+    const src = { title: '珠峰', via: '维基', url: '', text: '珠穆朗玛峰每年长高约4毫米，不同来源说法不一。' }
+    const scene = { text: '珠峰每年长高多少？有来源说0.4厘米，也有来源说4毫米，两种说法不一致。', refs: [1] }
+    const flags = semanticFlags(scene, [src])
+    assert.ok(flags.some(f => f.includes('伪冲突')), flags.join())
+    assert.notEqual(sceneEvidence(scene, [src]).state, 'ok')
+})
+
+test('真冲突不误报伪冲突', () => {
+    const src = { title: 'x', via: 'y', url: '', text: '高度说法不一。' }
+    const flags = semanticFlags(
+        { text: '有来源说每年长高4毫米，也有来源说9毫米，两种说法不一致。', refs: [1] }, [src])
+    assert.ok(!flags.some(f => f.includes('伪冲突')))
+})
+
+test('表述比来源更肯定被标记', () => {
+    const src = { title: 'x', via: 'y', url: '', text: '研究表明，这种物质可能与睡眠改善有关，尚不明确。' }
+    const flags = semanticFlags(
+        { text: '这种物质必然改善睡眠，证据已经证明了这一点。', refs: [1] }, [src])
+    assert.ok(flags.some(f => f.includes('更肯定')), flags.join())
+})
+
+test('无来源因果填充句被标记', () => {
+    const src = { title: '充电', via: '新闻', url: '', text: '该机型在更新后限制了充电功率，用户可以在设置中关闭此功能。' }
+    const flags = semanticFlags(
+        { text: '因为电池在充电时会产生大量热量，所以系统必须降低电流来保护电芯寿命。', refs: [1] }, [src])
+    assert.ok(flags.some(f => f.includes('因果句')), flags.join())
+})
+
+test('以个例代普遍被标记', () => {
+    const src = { title: 'Pixel 新闻', via: '新闻', url: '', text: 'Pixel 手机更新后充电变慢，Pixel 用户反馈明显。' }
+    const flags = semanticFlags(
+        { text: '手机充电变慢是因为 Pixel 的策略，Pixel 会在夜间限制功率，大家的手机都这样。', refs: [1] },
+        [src], '为什么手机充电到80%以后就变慢了')
+    assert.ok(flags.some(f => f.includes('个例')), flags.join())
+})
+
+test('含因果论断的疑问句不再豁免为 hook', () => {
+    const check = sceneEvidence(
+        { text: '为什么天空是蓝色的？因为空气分子散射蓝光最强。', refs: [1], role: 'ask' },
+        [source])
+    assert.notEqual(check.state, 'hook')
+})
+
+const projectSemanticFlags = vm.runInContext('projectSemanticFlags', context)
+
+test('摘要/提醒中的单位伪冲突被标记', () => {
+    const flags = projectSemanticFlags({
+        topic: '珠峰多高', sources: [],
+        caveat: '不同来源说法不一：每年约4毫米（0.4厘米），也有文章给出年抬升0.4厘米，材料内部存在冲突。'
+    })
+    assert.ok(flags.some(f => f.includes('伪冲突')), flags.join())
+})
+
+test('来源以单个品牌个例为主被标记', () => {
+    const flags = projectSemanticFlags({
+        topic: '为什么手机充电变慢', summary: '', caveat: '',
+        sources: [
+            { title: 'Pixel 充电变慢官方回应' }, { title: 'Google Pixel 限制充电' },
+            { title: 'Pixel 80% 充电瓶颈' }, { title: '锂电池充电原理' }
+        ]
+    })
+    assert.ok(flags.some(f => f.includes('Pixel')), flags.join())
+})
