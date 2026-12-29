@@ -60,6 +60,44 @@ def set_budget(data):
     return status()
 
 
+def reserve_external(estimate, label="付费请求"):
+    """为 DeepSeek 之外的付费请求（如生图）预留本次运行预算。
+
+    与 DeepSeek 共用同一预算上限和已用/预留计数，避免两条线各自
+    贴着上限花、合计翻倍；用量明细仍按 usage 的独立键分开记。
+    超限时抛错且不预留，调用方不得发出请求。
+    """
+    global reserved_yuan
+    estimate = max(0.0, float(estimate))
+    with lock:
+        if BUDGET_YUAN and spent_yuan + reserved_yuan + estimate > BUDGET_YUAN:
+            raise ValueError(
+                f"已达到本次运行预算上限 ¥{BUDGET_YUAN:.2f}"
+                f"（已用及预留约 ¥{spent_yuan + reserved_yuan:.2f}，"
+                f"本次{label}预估约 ¥{estimate:.2f}），未发出请求。"
+                "可在「模型设置」调高上限，或重启服务重新计数。"
+            )
+        reserved_yuan += estimate
+    return estimate
+
+
+def settle_external(estimate, usage_key=None):
+    """外部付费请求已实际发出并成功返回后结算预留。"""
+    global spent_yuan, reserved_yuan
+    with lock:
+        spent_yuan += estimate
+        reserved_yuan = max(0.0, reserved_yuan - estimate)
+        if usage_key:
+            usage[usage_key] += 1
+
+
+def release_external(estimate):
+    """外部付费请求未成功发出/未被受理时释放预留，不计费。"""
+    global reserved_yuan
+    with lock:
+        reserved_yuan = max(0.0, reserved_yuan - estimate)
+
+
 def _tts_chars(body):
     return sum(2 if "一" <= x <= "鿿" else 1 for x in body.get("text", ""))
 

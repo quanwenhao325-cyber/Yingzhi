@@ -269,9 +269,20 @@ function status(state) {
     $('model').value = state.model;
     $('keyState').textContent = state.connected ? '已连接 · ' + state.model : '尚未连接，公开检索和内置样片可直接使用。'
     const u = state.usage
-    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符' +
+    $('usage').textContent = '本次运行用量 · 搜索 ' + (u.search || 0) + ' 次 · 输入 ' + (u.prompt_tokens || 0) + ' / 输出 ' + (u.completion_tokens || 0) + ' tokens · 配音 ' + (u.tts || 0) + ' 计费字符 · 生图 ' + (u.images || 0) + ' 张' +
         (state.budget_yuan ? ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + ' / 上限 ¥' + state.budget_yuan.toFixed(2) : ' · 估算费用 ¥' + (state.spent_yuan || 0).toFixed(2) + '，未设上限')
     if (state.budget_yuan !== undefined) $('budget').value = state.budget_yuan
+    if (state.image) {
+        const im = state.image
+        config.images = im.configured
+        $('imageProvider').value = im.provider
+        $('imageModel').value = im.model || ''
+        $('imagePrice').value = im.price_yuan
+        $('imageUrlWrap').hidden = im.provider !== 'custom'
+        $('imageState').textContent = im.configured ?
+            '已配置 · ' + (im.provider === 'seedream' ? '即梦 Seedream' : '自定义生图') + ' · ' + im.model + ' · 约 ¥' + Number(im.price_yuan).toFixed(2) + '/张（估算，计入上方预算）' + (im.source === 'env' ? ' · 来自环境变量' : '') :
+            '尚未配置。选服务商、填 API Key 后保存，即可在素材面板生成 AI 插画。'
+    }
     privacy()
 }
 handle('settings', async () => {
@@ -304,7 +315,32 @@ handle('saveBudget', async () => {
     }));
     notify('预算上限已保存。')
 })
-$('config').onclose = () => $('key').value = ''
+$('imageProvider').onchange = () => {
+    const p = $('imageProvider').value
+    $('imageUrlWrap').hidden = p !== 'custom'
+    if (p === 'seedream' && !$('imageModel').value.trim()) $('imageModel').value = 'doubao-seedream-5-5-261028'
+}
+for (const id of ['saveImage', 'forgetImage']) handle(id, async () => {
+    const clear = id === 'forgetImage'
+    $(id).disabled = true
+    try {
+        status(await api('image-config', {
+            provider: clear ? 'none' : $('imageProvider').value,
+            key: $('imageKey').value,
+            model: $('imageModel').value,
+            endpoint: $('imageUrl').value,
+            price_yuan: Number($('imagePrice').value),
+            clear
+        }))
+        notify(clear ? '生图已断开，内存中的密钥已清除。' : '生图设置已保存。')
+    } catch (e) {
+        $('imageState').textContent = e.message
+    } finally {
+        $('imageKey').value = ''
+        $(id).disabled = false
+    }
+})
+$('config').onclose = () => { $('key').value = ''; $('imageKey').value = '' }
 all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close())
 
 function requireDS() {
@@ -1393,9 +1429,13 @@ handle('findClip', async () => {
     }
 })
 handle('paint', async () => {
-    if (!config.images) throw Error('未配置图像服务。请参考使用说明，或直接导入已有插画。')
+    if (!config.images) {
+        $('settings').click()
+        throw Error('未配置图像服务。请在「模型设置 → AI 插画（生图）」选择服务商并填入 API Key，或直接导入已有插画。')
+    }
     const s = d.scenes[at]
-    if (!confirm('将本镜的标题和旁白发给已配置的图像服务，按服务商规则计费。继续？')) return
+    const price = config.status?.image?.price_yuan
+    if (!confirm('将本镜的标题和旁白发给已配置的图像服务' + (price !== undefined ? '，约 ¥' + Number(price).toFixed(2) + '/张（估算，相同提示词命中缓存不重复付费）' : '，按服务商规则计费') + '。继续？')) return
     $('paint').disabled = true
     try {
         applyAsset(s, (await api('illustrate', {
