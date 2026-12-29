@@ -33,7 +33,7 @@ ONLINE = {
 # ¥3/万计费字符只是估算，实际以火山引擎账单为准；计入与
 # DeepSeek/Seedream 相同的本次运行预算上限，超限不发请求。
 # 同文同音色同语速命中本地配音缓存，不重复付费；未配置或
-# 调用失败时自动回退免费的晓晓在线音色，不中断渲染。
+# 正式合成遇错停止，草稿仅在明确同意后可用晓晓替代。
 DOUBAO = {
     "doubao": "zh_female_vv_uranus_bigtts",  # Vivi 2.0，自然女声
     "doubao-male": "zh_male_m191_uranus_bigtts",  # 云舟 2.0，自然男声
@@ -303,6 +303,13 @@ def prepare(text):
     Synthesis only: subtitles and scripts keep the original wording, the
     same contract as the pronunciation dictionary.
     """
+    for sign, spoken in ((">=", "大于等于"), ("<=", "小于等于"), ("≥", "大于等于"),
+                         ("≤", "小于等于"), (">", "大于"), ("<", "小于")):
+        text = text.replace(sign, spoken)
+    text = re.sub(r"(?<=\d)\s*[-−]\s*(?=\d)", "减", text)
+    text = re.sub(r"(?<=\d)\s*\+\s*(?=\d)", "加", text)
+    text = re.sub(r"[-−](?=\d)", "负", text)
+    text = re.sub(r"[+＋](?=\d)", "正", text)
     text = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"百分之\1", text)
     text = re.sub(r"(\d+(?:\.\d+)?)\s*‰", r"千分之\1", text)
     for pattern, spoken in _UNITS:
@@ -311,7 +318,7 @@ def prepare(text):
     text = re.sub(r"(?<=\d)\s*÷\s*(?=\d)", "除以", text)
     text = re.sub(r"(?<=\d)\s*[~～]\s*(?=\d)", "到", text)
     text = text.replace("≈", "约等于").replace("&", "和")
-    text = re.sub(r"[*#`_>]+", "", text)
+    text = re.sub(r"[*#`_]+", "", text)
     text = re.sub(r"([。！？；，、])\1+", r"\1", text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -475,19 +482,21 @@ def decode(raw, speed=1.0, *, pcm=False):
     )
 
 
-def natural(voice, text, speed):
+def natural(voice, text, speed, *, on_fallback=None):
     # Preview and export both arrive here after resolving the speaker and language.
     if voice not in ONLINE and voice not in DOUBAO and voice not in ("stella", "tide"):
         raise ValueError("请选择可用音色。")
     parts, marks, offset = [], [], 0.0
-    for chunk, pause in split_sentences(text):
+    for part, (chunk, pause) in enumerate(split_sentences(text), 1):
         if voice in DOUBAO:
             try:
                 audio, found = _cached_take(voice, chunk, float(speed))
-            except Exception:
-                # 未配置/超预算/服务失败都不中断渲染：回退免费晓晓。
-                # 豆包缓存未写入，配置修好后下次仍会尝试豆包。
+            except (ValueError, OSError, httpx.HTTPError) as exc:
+                if on_fallback is None:
+                    reason = str(exc) if isinstance(exc, ValueError) else "服务暂时不可用"
+                    raise ValueError(f"第{part}段豆包配音失败，未换声。{reason}") from None
                 audio, found = _cached_take("warm", chunk, float(speed))
+                on_fallback(part)
         elif voice in ONLINE:
             audio, found = _cached_take(voice, chunk, float(speed))
         else:
@@ -631,7 +640,7 @@ def timings(lines, marks, length):
     return result + [length]
 
 
-def sentence(voice, text, speed, recording=None):
+def sentence(voice, text, speed, recording=None, *, on_fallback=None):
     if voice == "original":
         if not re.fullmatch("[0-9a-f]{32}", recording or ""):
             raise ValueError("该镜头没有本地原声，请切换旁白音色。")
@@ -658,7 +667,10 @@ def sentence(voice, text, speed, recording=None):
             if pause:
                 parts.append(np.zeros(int(pause / speed * SR), np.float32))
         return polish(np.concatenate(parts)), []
-    audio, marks = natural(voice, text, speed)
+    if on_fallback is None:
+        audio, marks = natural(voice, text, speed)
+    else:
+        audio, marks = natural(voice, text, speed, on_fallback=on_fallback)
     return polish(audio), marks
 
 
@@ -673,7 +685,7 @@ def raw_wav(a):
     return f.getvalue()
 
 
-def build(d, progress, fps):
+def build(d, progress, fps, *, on_fallback=None):
     audio = []
     cuts = [0]
     subs = []
@@ -689,7 +701,16 @@ def build(d, progress, fps):
         text = s.get("en") if voice == "english" else s["text"]
         if not text:
             raise ValueError("请先补充每个镜头的英文译文。")
-        a, marks = sentence(voice, text, speed, s.get("recording"))
+        args = voice, text, speed, s.get("recording")
+        try:
+            if on_fallback is None:
+                a, marks = sentence(*args)
+            else:
+                def fallback(part):
+                    on_fallback(dict(scene=i + 1, part=part, voice="warm"))
+                a, marks = sentence(*args, on_fallback=fallback)
+        except ValueError as exc:
+            raise ValueError(f"第{i+1}镜 · {exc}") from None
         if len(a) > SR * 110:
             raise ValueError("旁白过长，请拆分为多个镜头。")
         if i == 0:

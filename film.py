@@ -218,16 +218,20 @@ def motif(c, key, t, x, y, accent):
     c.restore()
 
 
+_VALUE = r"[+＋−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _NUMBER = re.compile(
-    r"\d+(?:\.\d+)?\s*(?:%|℃|°C|度|倍|公里|厘米|毫米|米|公斤|千克|克|"
-    r"秒|分钟|小时|天|年|赫兹|万|亿|倍)?"
+    rf"{_VALUE}(?:\s*[~～至到—–]\s*{_VALUE})?\s*(?:万亿|亿|万)?"
+    r"(?:%|‰|℃|℉|°[CF]?|度|倍|公里|千米|厘米|毫米|米|公斤|千克|毫克|克|"
+    r"秒|分钟|小时|天|年|赫兹|km/h|m/s|mm|cm|km|kg|mg|Hz)?"
 )
 
 
 def key_number(text):
-    """The scene's headline figure, preferring one that carries a unit."""
-    found = [m.group(0).replace(" ", "") for m in _NUMBER.finditer(text or "")]
-    found = [x for x in found if len(x) > 1 or x.isdigit()]
+    """Skip expressions where taking just one token changes the meaning."""
+    text = text or ""
+    if re.search(r"[<>=≤≥≈×÷±⁰¹²³⁴⁵⁶⁷⁸⁹]|\d\s*[-−+:：/xX]\s*\d|\d[eE][+-]?\d", text):
+        return ""
+    found = [m[0].replace(" ", "").strip() for m in _NUMBER.finditer(text)]
     if not found:
         return ""
     with_unit = [x for x in found if not x[-1].isdigit()]

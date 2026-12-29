@@ -177,12 +177,14 @@ class DoubaoTests(unittest.TestCase):
                 speech._doubao_synthesize("doubao", "你好。", 1)
         post.assert_not_called()
 
-    def test_natural_falls_back_to_warm_when_unconfigured(self):
+    def test_draft_can_fall_back_to_warm_when_unconfigured(self):
         fake = (np.ones(4410, np.float32) * 0.1, [])
         with patch.object(
             speech, "_cached_take", side_effect=[ValueError("未配置"), fake]
         ) as take:
-            audio, _ = speech.natural("doubao", "你好。", 1)
+            events = []
+            audio, _ = speech.natural("doubao", "你好。", 1, on_fallback=events.append)
+            self.assertEqual(events, [1])
         self.assertTrue(len(audio))
         voices = [c.args[0] for c in take.call_args_list]
         self.assertEqual(voices, ["doubao", "warm"])

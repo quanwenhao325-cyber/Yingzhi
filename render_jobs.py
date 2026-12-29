@@ -13,6 +13,8 @@ from pathlib import Path
 _VOLATILE = {
     "id",
     "movie",
+    "voiceWarnings",
+    "saved",
     "cuts",
     "sources",
     "history",
@@ -34,6 +36,8 @@ class RenderCancelled(Exception):
 def revision(project):
     """Content hash of everything that affects the render output."""
     body = {k: v for k, v in project.items() if k not in _VOLATILE}
+    if project.get("mode") == "百科摘录":
+        body["attribution"] = [source.get("via", "") for source in project.get("sources", [])]
     raw = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 

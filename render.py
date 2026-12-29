@@ -86,8 +86,8 @@ def stamp(seconds):
     return f"{s // 3600000:02}:{s // 60000 % 60:02}:{s // 1000 % 60:02},{s % 1000:03}"
 
 
-def soundtrack(d, progress):
-    return speech.build(d, progress, FPS)
+def soundtrack(d, progress, *, on_fallback=None):
+    return speech.build(d, progress, FPS, on_fallback=on_fallback)
 
 
 def _write_wav(path, audio):
@@ -134,7 +134,7 @@ def _code_stamp():
     return h.hexdigest()[:16]
 
 
-def _soundtrack_cached(d, progress, cache, revision):
+def _soundtrack_cached(d, progress, cache, revision, *, on_fallback=None):
     """Reuse a finished soundtrack from the revision cache when intact."""
     meta_path = cache / "soundtrack.json"
     wav_path = cache / "voice.wav"
@@ -154,6 +154,9 @@ def _soundtrack_cached(d, progress, cache, revision):
                     return audio, meta["cuts"], [tuple(s) for s in meta["subs"]]
         except Exception:
             pass
+    # Drafts may mix providers. Preserve valid individual takes, never that mix.
+    if on_fallback is not None:
+        return soundtrack(d, progress, on_fallback=on_fallback)
     audio, cuts, subs = soundtrack(d, progress)
     try:
         tmp = cache / "voice.tmp.wav"
@@ -185,6 +188,7 @@ def generate(
     cache=None,
     revision="",
     cancelled=lambda: False,
+    on_fallback=None,
 ):
     check(d)
     output = Path(output)
@@ -206,9 +210,9 @@ def generate(
         wav = root / "voice.wav"
         picture = root / "frames.mp4"
         if cache and revision:
-            audio, cuts, subs = _soundtrack_cached(d, report, cache, revision)
+            audio, cuts, subs = _soundtrack_cached(d, report, cache, revision, on_fallback=on_fallback)
         else:
-            audio, cuts, subs = soundtrack(d, report)
+            audio, cuts, subs = soundtrack(d, report, on_fallback=on_fallback)
         if cancelled():
             raise RenderCancelled("渲染已取消")
         _write_wav(wav, audio)
@@ -301,7 +305,8 @@ def generate(
             crf=18,
             check=update,
             cache=cache,
-            inputs=_inputs(d) if cache else (),
+            inputs=[*_inputs(d), wav] if cache else (),
+            # Timing and host animation depend on the actual narration.
             revision=revision,
             chunk=120,
         )

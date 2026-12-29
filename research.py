@@ -45,17 +45,9 @@ def pacing_targets(seconds, count):
 
 
 def clean_title(title):
-    """Repair truncated question titles from the writer model.
-
-    Seen in production: 「颜色为分开」 (missing 何). A title of the form
-    X为<verb phrase> with no 何/什么/为什么 is almost always a dropped
-    interrogative; restore 何. Legitimate titles (为什么弯, 何为…) and
-    non-question titles pass through unchanged.
-    """
+    """Limit missing-character repairs to known unambiguous writer glitches."""
     t = " ".join(str(title).split()).strip("。．. ")
-    m = re.match(r"^(.{1,8}?)为(?![何什])(\S{1,8})$", t)
-    if m and not re.search(r"何|什么|为什么|为何", t):
-        t = f"{m.group(1)}为何{m.group(2)}"
+    t = {"颜色为分开": "颜色为何分开", "天空为蓝色": "天空为何蓝色"}.get(t, t)
     return t[:24]
 
 
@@ -170,6 +162,12 @@ def _actual(path, body, data=None):
     return 0.0
 
 
+def story_size(seconds):
+    """Return the same scene and request counts for preflight and writing."""
+    count = max(3, round(seconds / 11))
+    return count, math.ceil(count / 14)
+
+
 def _plan_estimate(scope, seconds, searches):
     """DeepSeek 写稿整单的保守费用预估（元）：检索 + 全部写稿批次。
 
@@ -177,8 +175,7 @@ def _plan_estimate(scope, seconds, searches):
     再加提示词余量），输出按 ai() 的 max_tokens=9500 上限估算，
     与逐请求预估同一口径。实际费用通常明显低于此数。
     """
-    count = max(3, round(seconds / 13))
-    batches = math.ceil(count / 14)
+    _, batches = story_size(seconds)
     price_in, price_out = PRICES.get(MODEL, PRICES[MODELS[0]])
     per_batch = (20000 * price_in + 9500 * price_out) / 1e6
     return searches * SEARCH_YUAN + batches * per_batch
@@ -714,11 +711,10 @@ def source_plan(data):
 def write_story(q, sources, depth, seconds, duo=False, bilingual=False):
     # ~11s per scene: measured exports at 13s/scene felt like a slide
     # show; shorter scenes keep the picture and the argument moving.
-    count = max(3, round(seconds / 11))
+    count, total = story_size(seconds)
     targets = pacing_targets(seconds, count)
     scenes = []
     extra = {}
-    total = math.ceil(count / 14)
     for step in range(total):
         target = round(count * (step + 1) / total) - round(count * step / total)
         prompt = """你是科普讲解员，依照带编号的材料讲清用户的问题。仅在材料支持时陈述事实，不确定处留白，指出来源冲突及不可靠信息。比较数字前先统一单位、口径和时间再判断是否冲突：0.4 厘米就是 4 毫米，这不是冲突；换算后相同或接近的数字不得写成「说法不一」或「来源冲突」，caveat 里也不得重复这类伪冲突。只有统一单位后仍互相矛盾的数字，才指出冲突。结构按「留住人」写，不按课本写。第一镜是钩子：第一句不超过14个字，必须在三秒内抛出反常识事实、具体数字或一个让人想知道答案的问题，禁止「今天我们来聊聊」「你知道吗」这类空开场，禁止先下定义、先讲背景；钩子只抛悬念、不给答案。中间每镜只推进一个新信息，镜末留一个小悬念或转折（「但真正奇怪的是…」「可这还解释不了…」），让观众想听下一镜；机制、举例穿插其中，从直观到深入。最后一镜回扣开头钩子：用一句话回答第一镜的问题或翻转它，再给一个能带走的生活结论，不引入新概念。用普通人会说的短句，避免播报腔、套话、朗读链接。中文旁白，别整段照抄。旁白字数贴近目标：逐镜中文目标字数列表已给定（第一镜短、中间长、最后一镜略短），每镜上下浮动不超过约一成半，全片总字数贴近全片中文目标总字数；输出前逐镜自查字数，偏离太多的镜改写到接近目标。只输出如下 JSON，字段齐全：

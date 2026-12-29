@@ -237,6 +237,13 @@ class ImageTests(unittest.TestCase):
         media.configure_image({"provider": "none", "clear": True})
         self.assertFalse(media.image_status()["configured"])
 
+    def test_custom_key_is_bound_to_endpoint(self):
+        cfg = dict(provider="custom", endpoint="https://one.example/image", model="test")
+        media.configure_image(dict(cfg, key="test-only"))
+        media.configure_image(dict(cfg, price=0.07))
+        with self.assertRaises(ValueError):
+            media.configure_image(dict(cfg, endpoint="https://two.example/image"))
+
     def test_http_error_readable_and_reservation_released(self):
         self.configure_seedream()
         resp = Mock()
