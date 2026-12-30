@@ -64,10 +64,7 @@ const movie = $('movie'),
     all = s => Array.from(document.querySelectorAll(s))
 const opts = ['speaker', 'ratio', 'style', 'speed', 'width', 'music', 'musicLevel', 'captions', 'bilingual', 'host', 'chime']
 const defaults = {
-    // 新建项目默认豆包 Vivi；已有草稿自带 speaker，install 时
-    // 用草稿值覆盖此默认，不会被强行改掉。未配置密钥/超预算/
-    // 正式渲染保持选定音色；草稿允许显式选择备用声音。
-    speaker: 'doubao',
+    speaker: 'local',
     ratio: '16:9',
     style: 'auto',
     speed: 1,
@@ -247,38 +244,120 @@ const voices = {
     english: 'Jenny · 英语（微软 · 免费）',
     mute: '无配音'
 }
-// 用户上次选的音色（本机 localStorage）；从未选过才用豆包 Vivi。
-function preferredVoice() {
-    const v = get('voicePref', '')
-    return v in voices && v !== 'english' ? v : 'doubao'
+// Always start free. A configured account or a previous paid voice is not
+// consent to use that provider for a new project.
+let creation = 'free'
+const creationText = {
+    free: '无需密钥。用公开资料或自己的讲稿，搭配免费图解与配音。',
+    smart: '只需一个 DeepSeek 密钥。AI 检索写稿，搭配免费图库和图解。',
+    premium: 'DeepSeek 写稿、AI 逐镜配图、豆包配音。生成插画前确认张数和费用。'
 }
-for (const k of ['speaker', 'defaultVoice'])
-    for (const [id, s] of Object.entries(voices))
-        if (k === 'speaker' || id !== 'english') $(k).add(new Option(s, id))
-// 首页「默认配音」初始选中用户上次的偏好，未选过则豆包 Vivi
-// （新建项目用它；已有草稿打开时按草稿自己的 speaker 显示）。
+const providers = {ds: 'DeepSeek', image: 'AI 插画', speech: '豆包语音'}
+function serviceReady(key, state) {
+    if (key === 'ds') return !!state?.connected
+    return !!state?.[key === 'speech' ? 'doubao' : 'image']?.configured
+}
+function missingServices(mode, state) {
+    const required = mode === 'free' ? [] : mode === 'smart' ? ['ds'] : Object.keys(providers)
+    return required.filter(key => !serviceReady(key, state))
+}
+function voiceAllowed(v, mode) {
+    if (typeof v !== 'string' || !Object.hasOwn(voices, v) || v === 'english') return false
+    if (mode === 'premium') return v.startsWith('doubao')
+    if (['stella', 'tide'].includes(v)) return mode === 'smart'
+    return !v.startsWith('doubao')
+}
+function preferredVoice(mode = 'free') {
+    const v = get('voicePref.' + mode, get('voicePref', ''))
+    return voiceAllowed(v, mode) ? v : mode === 'premium' ? 'doubao' : 'local'
+}
+function rememberVoice(v) {
+    if (voiceAllowed(v, creation)) store('voicePref.' + creation, v)
+}
+for (const [id, label] of Object.entries(voices)) $('speaker').add(new Option(label, id))
+
+function selectMode(mode) {
+    creation = mode
+    for (const btn of all('[data-create]'))
+        btn.setAttribute('aria-pressed', String(mode === btn.dataset.create))
+    $('modeCopy').textContent = creationText[mode]
+    $('sourcePicker').hidden = mode !== 'free'
+    const picker = $('defaultVoice')
+    picker.options.length = 0
+    for (const [id, label] of Object.entries(voices))
+        if (voiceAllowed(id, mode)) picker.add(new Option(label, id))
+    picker.value = mode === 'free' && $('engine').value === 'local' ? 'local' : preferredVoice(mode)
+    $('voiceAudio').pause()
+    $('voiceAudio').hidden = true
+    privacy()
+}
 $('defaultVoice').value = preferredVoice()
+all('[data-create]').forEach(btn => btn.onclick = () => selectMode(btn.dataset.create))
+function currentEngine() {
+    return creation === 'free' ? $('engine').value : 'deepseek'
+}
+function selectedVoice() {
+    const v = $('defaultVoice').value
+    return voiceAllowed(v, creation) ? v : preferredVoice(creation)
+}
+// Reuse only an exact built-in question. A different question on the
+// same topic must use actual sources. Never reuse its old movie or cuts.
+function starterFor(req) {
+    if (req.engine !== 'public' || req.note || !req.topic) return
+    const clean = text => text.trim().replace(/[？?。！!\s]+$/u, '')
+    for (const key of ['sky','rain','moon','sound','flight']) {
+        const lesson = config?.lessons?.[key]
+        if (lesson && clean(lesson.topic) === clean(req.topic)) {
+            return {kind: key, topic: lesson.topic, scenes: structuredClone(lesson.scenes),
+                mode: '内置动画', caveat: '使用映知内置讲稿，未联网检索。'}
+        }
+    }
+}
+all('[data-topic]').forEach(btn => btn.onclick = () => {
+    $('question').value = config.lessons[btn.dataset.topic].topic
+    $('question').focus()
+    privacy()
+})
 
 function voiceNote(v) {
     if (v === 'original') return '沿用本机原声。修改讲稿后需更换音色。'
     if (v === 'local' || v === 'mute') return '配音在本机处理。'
     if (['stella', 'tide'].includes(v)) return '优先复用本机配音。未缓存的旁白将发送至 DeepSeek，按字符计费。'
-    if (v.startsWith('doubao')) return '豆包付费音色（未选过音色时新建项目默认 Vivi，选择会被记住）。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；正式合成与试听遇到失败时停止，可选择免费音色或勾选草稿替代。'
+    if (v.startsWith('doubao')) return '豆包付费音色。优先复用本机配音。未缓存的旁白将发送至火山引擎豆包语音，按计费字符收费（单条约 ¥0.09–0.17，计入预算上限）；正式合成与试听遇到失败时停止，可选择免费音色或勾选草稿替代。'
     return '优先复用本机配音。未缓存的旁白将发送至微软在线语音服务。'
 }
 
 function privacy() {
-    const engine = $('engine').value,
-        ds = engine === 'deepseek',
-        note = $('note').value.trim()
-    $('scope').hidden = !!note || engine === 'local'
-    const n = +$('seconds').value || 60,
-        flash = config?.status.model === 'deepseek-flash'
-    const maxin = ($('scope').value === 'deep' ? 21000 : 11000) + 1000
-    const approx = ((flash ? 2 : 9) * maxin * Math.ceil(Math.max(3, Math.round(n / 11)) / 14) + (flash ? 8 : 27) * n * 15) / 1e6 + (!note ? ($('scope').value === 'deep' ? .01 : .005) : 0)
-    $('privacy').textContent = (ds ? (note ? '将发送导入资料。' : '') + 'DeepSeek 约 ¥' + approx.toFixed(2) + ' / 稿，实际按量计费。' : note || engine === 'local' ? '资料在本地摘录。' : '百科原文摘录，AI 讲解可切换 DeepSeek。') + voiceNote($('defaultVoice').value)
-    $('photoPref').hidden = !config?.version || !!note || engine === 'local'
-    if (!$('photoPref').hidden && $('autoPhotos').checked) $('privacy').textContent += ' 仅用关键词联网配图，可在偏好中关闭。'
+    const engine = currentEngine(), note = $('note').value.trim()
+    const starter = starterFor(requestData())
+    const premium = creation === 'premium'
+    $('scope').hidden = !!note || engine === 'local' || !!starter
+    $('examplesFree').hidden = creation !== 'free' || !!note || engine === 'local'
+    $('photoPref').hidden = !config?.version || !!note || engine === 'local' || premium || !!starter
+    const missing = missingServices(creation, config?.status)
+    $('setupBar').hidden = !missing.length
+    $('createActions').hidden = !!missing.length
+    if (missing.length) {
+        $('missingServices').textContent = creation === 'smart' ? '连接后即可写稿，无需生图或配音密钥。' :
+            '还需配置 ' + missing.map(key => providers[key]).join('、')
+        $('setupMode').textContent = '连接' + (missing[0] === 'ds' ? ' DeepSeek' : providers[missing[0]])
+    }
+    let hint
+    if (engine === 'deepseek') {
+        const n = +$('seconds').value || 60
+        const searches = note ? 0 : $('scope').value === 'deep' ? 2 : 1
+        const perBatch = config?.status?.model === 'deepseek-v4-pro' ? .4365 : .116
+        const estimate = perBatch * Math.ceil(Math.max(3, Math.round(n / 11)) / 14) + searches * .005
+        hint = (note ? '将资料发给 DeepSeek。' : '') + '写稿预检约 ¥' + estimate.toFixed(3) + '，实际按量计费。'
+        if (premium) hint += '插画约 ¥' + Number(config?.status?.image?.price_yuan ?? .13).toFixed(2) + '/张。'
+    } else {
+        hint = starter ? '使用内置讲稿和动画，无需检索。' : note || engine === 'local' ?
+            '资料在运行映知的电脑上摘录。' : '公开检索只摘录原文。'
+    }
+    const v = selectedVoice()
+    hint += v.startsWith('doubao') ? '豆包配音按量计费。' : voiceNote(v)
+    if (!$('photoPref').hidden && $('autoPhotos').checked) hint += ' 用关键词联网配图。'
+    $('privacy').textContent = hint
 }
 
 function status(state) {
@@ -308,13 +387,40 @@ function status(state) {
             '已配置 · 豆包语音合成 2.0 · 约 ¥' + Number(db.price_yuan_per_10k).toFixed(1) + '/万计费字符（估算，计入上方预算）' + (db.source === 'env' ? ' · 来自环境变量' : '') :
             '尚未配置。开通豆包语音并填 API Key 后保存，即可选用豆包音色；未配置可改选本地或免费音色。'
     }
+    for (const key of Object.keys(providers)) {
+        const ok = serviceReady(key, state)
+        $(key + 'Badge').textContent = ok ? '已配置' : '未连接'
+        $(key + 'Badge').classList.toggle('ready', ok)
+    }
+    $('budgetBadge').textContent = state.budget_yuan ? '上限 ¥' + state.budget_yuan : '未设上限'
+    $('paintMissing').hidden = !config.images
     privacy()
 }
-handle('settings', async () => {
-    movie.pause();
-    status(await api('status'));
+function showProvider(key) {
+    for (const id of Object.keys(providers)) $(id + 'Section').open = id === key
+    if (key === 'image' && !config.images && creation === 'premium') {
+        $('imageProvider').value = 'seedream'
+        $('imageProvider').onchange()
+    }
+    $('setupTip').textContent = creation === 'free' ? '免费体验无需配置。按需连接一项服务即可使用对应功能。' :
+        creationText[creation]
+}
+async function settings(key) {
+    movie.pause()
+    status(await api('status'))
+    showProvider(key)
     $('config').showModal()
-})
+    $('config').scrollTop = 0
+}
+handle('settings', () => settings())
+handle('setupMode', () => settings(missingServices(creation, config.status)[0]))
+function nextProvider() {
+    if (creation !== 'free') {
+        const missing = missingServices(creation, config.status)
+        showProvider(missing[0])
+        if (!missing.length) $('setupTip').textContent = '准备好了。点击「完成」返回创作。'
+    }
+}
 for (const id of ['forget', 'connect']) handle(id, async () => {
     const clear = id === 'forget';
     $(id).disabled = true
@@ -325,8 +431,7 @@ for (const id of ['forget', 'connect']) handle(id, async () => {
             budget_yuan: Number($('budget').value),
             clear
         }));
-        $('engine').value = clear ? 'public' : 'deepseek';
-        privacy()
+        if (!clear) nextProvider()
     } catch (e) {
         $('keyState').textContent = e.message
     } finally {
@@ -357,6 +462,7 @@ for (const id of ['saveImage', 'forgetImage']) handle(id, async () => {
             price_yuan: Number($('imagePrice').value),
             clear
         }))
+        if (!clear) nextProvider()
         notify(clear ? '生图已断开，内存中的密钥已清除。' : '生图设置已保存。')
     } catch (e) {
         $('imageState').textContent = e.message
@@ -374,6 +480,7 @@ for (const id of ['saveDoubao', 'forgetDoubao']) handle(id, async () => {
             price_yuan_per_10k: Number($('doubaoPrice').value),
             clear
         }))
+        if (!clear) nextProvider()
         notify(clear ? '豆包语音已断开，内存中的密钥已清除。' : '豆包语音设置已保存。')
     } catch (e) {
         $('doubaoState').textContent = e.message
@@ -387,7 +494,7 @@ all('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close())
 
 function requireDS() {
     if (!config.status.connected) {
-        $('settings').click();
+        action(() => settings('ds'))()
         throw Error('请在模型设置中连接 DeepSeek。')
     }
 }
@@ -449,19 +556,22 @@ if (!Rec) $('mic').hidden = true
 handle('mic', () => {
     const rec = new Rec();
     rec.lang = 'zh-CN';
-    rec.onresult = e => $('question').value = e.results[0][0].transcript.slice(0, 120)
+    rec.onresult = e => {
+        $('question').value = e.results[0][0].transcript.slice(0, 120)
+        privacy()
+    }
     rec.onerror = () => notify('浏览器不支持语音输入或没有录音权限。')
     rec.onend = () => $('mic').style.color = '';
     rec.start();
     $('mic').style.color = 'red'
 })
-for (const id of ['note', 'scope', 'seconds', 'defaultVoice', 'autoPhotos']) $(id).oninput = privacy
-$('defaultVoice').onchange = () => store('voicePref', $('defaultVoice').value)
+for (const id of ['question', 'note', 'scope', 'seconds', 'defaultVoice', 'autoPhotos']) $(id).oninput = privacy
+$('defaultVoice').onchange = () => { rememberVoice(selectedVoice()); privacy() }
 $('engine').onchange = () => {
     if ($('engine').value === 'local') {
         $('defaultVoice').value = 'local';
         $('inputExtra').hidden = false
-    }
+    } else $('defaultVoice').value = preferredVoice()
     privacy()
 }
 $('question').onkeydown = e => {
@@ -476,10 +586,10 @@ function requestData() {
         topic: $('question').value.trim(),
         note: $('note').value.trim(),
         scope: $('scope').value,
-        engine: $('engine').value,
+        engine: currentEngine(),
         seconds: +$('seconds').value,
         level: $('level').value,
-        duo: $('defaultVoice').value === 'duo'
+        duo: selectedVoice() === 'duo'
     }
 }
 
@@ -516,6 +626,7 @@ function install(doc, saved = false, index = 0) {
 
 function resetProjectView() {
     $('draftFallback').checked = false
+    $('paintProgress').hidden = true
     clearTimeout(previewTimer)
     clearTimeout(cueTimer)
     cueSeq++
@@ -532,16 +643,20 @@ async function start(instant) {
         $('question').focus();
         throw Error('先输入感兴趣的知识点。')
     }
-    if (req.engine === 'deepseek') requireDS()
-    if (req.seconds < 15 || req.seconds > 1800) throw Error('在偏好中选择 15 到 1800 秒。')
+    const missing = missingServices(creation, config.status)
+    if (missing.length) return settings(missing[0])
+    const speaker = selectedVoice()
+    const starter = starterFor(req)
+    const premium = creation === 'premium'
+    if (req.engine === 'deepseek' && (req.seconds < 15 || req.seconds > 1800)) throw Error('在偏好中选择 15 到 1800 秒。')
     if (!drafts.flush()) return
     lock(true);
-    $('homeProgress').lastChild.textContent = req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
+    $('homeProgress').lastChild.textContent = starter ? '打开内置动画…' : req.note ? '正在梳理资料…' : '正在检索资料、整理出处…'
     try {
-        const data = await api('plan', req)
-        data.speaker = $('defaultVoice').value;
+        const data = starter || await api('plan', req)
+        data.speaker = speaker
         data.ratio = $('defaultRatio').value
-        if (config.version) {
+        if (config.version && !starter && !premium) {
             $('homeProgress').lastChild.textContent = '正在按分镜匹配高清照片…'
             const online = !req.note && req.engine !== 'local' && $('autoPhotos').checked
             try {
@@ -561,7 +676,10 @@ async function start(instant) {
     } finally {
         lock(false)
     }
-    if (instant) await render()
+    if (instant) {
+        if (premium && !await paintBatch()) return
+        await render()
+    }
 }
 handle('explore', () => start(false));
 handle('auto', () => start(true))
@@ -1261,7 +1379,11 @@ for (const id of opts) $(id).onchange = () => {
     const el = $(id)
     drafts.edit(at)
     d[id] = el.type === 'checkbox' ? el.checked : ['width', 'speed', 'musicLevel'].includes(id) ? Number(el.value) : el.value
-    if (id === 'speaker' && d.speaker !== 'english' && d.speaker !== 'original') store('voicePref', d.speaker)
+    if (id === 'speaker' && voiceAllowed(d.speaker, creation)) {
+        rememberVoice(d.speaker)
+        $('defaultVoice').value = d.speaker
+        privacy()
+    }
     if (id === 'bilingual' && d.bilingual) {
         d.captions = true;
         $('captions').checked = true
@@ -1354,7 +1476,9 @@ handle('listen', async () => {
     }
 })
 handle('voiceTry', async () => {
-    const v = $('defaultVoice').value
+    const v = selectedVoice()
+    if (v.startsWith('doubao') && !config.status.doubao?.configured) return settings('speech')
+    if (['stella', 'tide'].includes(v) && !config.status.connected) return settings('ds')
     if (v === 'mute') throw Error('请先选择音色。')
     const b = $('voiceTry'),
         a = $('voiceAudio');
@@ -1617,9 +1741,73 @@ handle('findClip', async () => {
         box.textContent = e.message
     }
 })
+function unillustrated(scenes) {
+    return scenes.filter(s => !s.asset && !s.photos?.length && !s.diagramOnly)
+}
+
+// Batch only on an explicit premium export or a manual studio action.
+// Preserve completed art on cancel, budget failures and connection loss.
+let stoppingPaint = false
+handle('stopPaint', () => {
+    stoppingPaint = true
+    $('stopPaint').disabled = true
+    $('paintProgress').textContent = '当前图片生成后停止，已完成的插画将保留。'
+})
+async function paintBatch() {
+    if (busy) return false
+    const project = d
+    const pending = unillustrated(project.scenes)
+    if (!pending.length) {
+        notify('每镜都有素材或已指定使用图解。')
+        return true
+    }
+    validate()
+    const image = config.status.image
+    if (!image?.configured) {
+        await settings('image')
+        return false
+    }
+    const provider = image.provider === 'seedream' ? '即梦 Seedream' : '自定义图像服务'
+    const price = (pending.length * image.price_yuan).toFixed(2)
+    if (!confirm('将 ' + pending.length + ' 镜的标题与旁白发送到' + provider +
+        '，每镜一张，共约 ¥' + price + '（缓存命中不收费）。取消将保留讲稿，停止后续生成。继续吗？')) return false
+    const progress = $('paintProgress')
+    chooseTab('assets')
+    progress.hidden = false
+    stoppingPaint = false
+    lock(true)
+    $('stopPaint').hidden = false
+    $('stopPaint').disabled = false
+    let done = 0
+    try {
+        for (const scene of pending) {
+            if (stoppingPaint || d !== project) break
+            progress.textContent = '生成插画 ' + (done + 1) + '/' + pending.length
+            const {id} = await api('illustrate', {prompt: scene.title + ' ' + scene.text})
+            if (d !== project || !project.scenes.includes(scene)) break
+            if (!done) drafts.edit(at)
+            scene.asset = id
+            delete scene.credit
+            done++
+            if (done === 1) invalidate()
+            if (!drafts.save()) throw Error('请导出项目备份后腾出作品库空间。')
+        }
+        progress.textContent = (stoppingPaint ? '已停止，已完成 ' : '已完成 ') + done + '/' + pending.length + ' 张插画。'
+        return !stoppingPaint && done === pending.length && project === d
+    } catch (err) {
+        progress.textContent = '已生成 ' + done + '/' + pending.length + ' 张。' + err.message
+        throw err
+    } finally {
+        $('stopPaint').hidden = true
+        lock(false)
+        if (done && d === project) editor()
+    }
+}
+handle('paintMissing', paintBatch)
+
 handle('paint', async () => {
     if (!config.images) {
-        $('settings').click()
+        await settings('image')
         throw Error('未配置图像服务。请在「模型设置 → AI 插画（生图）」选择服务商并填入 API Key，或直接导入已有插画。')
     }
     const s = d.scenes[at]
@@ -2193,8 +2381,7 @@ handle('pronReset', async () => {
 async function boot() {
     config = await api('init');
     status(config.status)
-    if (config.status.connected) $('engine').value = 'deepseek'
-    privacy();
+    selectMode('free');
     if (!config.version) {
         document.title = '映知 2.0 · 科普创作工作室'
         defaults.music = false
