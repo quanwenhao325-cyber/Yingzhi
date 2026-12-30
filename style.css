@@ -1287,3 +1287,69 @@ body>#chat {
 .pron-row .pron-word{flex:0 0 34%}
 .pron-row .pron-pinyin{flex:0 0 auto}
 .pron-row button{flex:0 0 auto;padding:6px 8px}
+
+/* New projects have separate free, single-provider and premium choices. */
+.creationModes {
+    margin: 18px auto 10px;
+    display: inline-flex;
+    border: 1px solid #dedff3;
+    border-radius: 16px;
+    background: #f3f3fd;
+    padding: 4px;
+    gap: 2px
+}
+.creationModes button {
+    color: #5b627e;
+    padding: 9px 22px;
+    border-radius: 12px
+}
+.creationModes [aria-pressed=true] {
+    background: #fff;
+    box-shadow: 0 2px 7px #30227917;
+    color: var(--purple);
+    font-weight: 670
+}
+.creationModes svg {width: 16px; height: 16px}
+#home .composer {margin-top: 19px}
+.starterRow, #setupBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    margin: 13px auto 5px;
+    font-size: 13px;
+    color: #636a82;
+    gap: 8px
+}
+.starterRow button {
+    padding: 3px 11px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    color: #5445b1;
+    background: #ffffffba
+}
+.starterRow button:hover {background: var(--lilac)}
+#setupBar {margin: 18px auto 10px}
+#config details {
+    padding: 12px;
+    background: #f8f9fe;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    font-size: 13px
+}
+#config details[open] {background: white; border-color: #c9c5f8}
+#config summary {font-weight: 620; color: var(--ink)}
+#config summary span {float: right; font-size: 12px; font-weight: 500; color: var(--dim)}
+#config summary span.ready {color: #087554}
+#config details > * + * {margin-top: 11px}
+#config details .row {flex-wrap: wrap}
+#config details .row small {flex: 1; min-width: 110px}
+#config #setupTip, #privacy {color: #565e78}
+@media(max-width: 520px) {
+    .creationModes {display: flex; max-width: 370px}
+    .creationModes button {flex: 1; font-size: 13px; padding: 9px 0; gap: 4px}
+    .starterRow {font-size: 12px; gap: 5px}
+    .starterRow button {padding: 3px 8px}
+    #config {padding: 16px}
+    #config details {padding: 10px}
+}

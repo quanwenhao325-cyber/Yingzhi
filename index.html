@@ -13,20 +13,27 @@
 <section class="hero">
 <div class="hintline"><i data-i="stars"></i> 科普视频创作</div>
 <h1>今天，想<span>弄懂</span>什么？</h1>
-<p class="sub">从一个问题出发，用照片、图解和旁白讲清原理。</p>
-<div class="composer">
-<textarea id="question" rows="2" maxlength="120" placeholder="比如，为什么会有极光？" aria-label="你的科学问题"></textarea>
-<div id="inputExtra" hidden><textarea id="note" rows="4" maxlength="30000" placeholder="在这里粘贴笔记，或导入文字版 PDF、TXT、MD"></textarea><div class="row"><button class="light" id="pick"><i data-i="upload"></i>选择文件</button><small id="fileInfo">最多 12 MB</small><button id="clearNote">移除</button></div></div>
-<div class="row tools"><button id="attach" title="添加资料" aria-label="添加资料"><i data-i="clip"></i></button><button id="mic" title="语音输入" aria-label="语音输入"><i data-i="mic"></i></button><label class="pill"><i data-i="globe"></i><select id="engine" aria-label="资料来源"><option value="public">公开资料</option><option value="deepseek">DeepSeek 全网</option><option value="local">本地资料</option></select></label><select class="pill" id="scope" aria-label="搜索范围"><option value="global">中英检索</option><option value="zh">中文优先</option><option value="deep">深度研究</option></select><button id="prefs" class="push"><i data-i="sliders"></i>偏好</button></div>
+<div class="creationModes" role="group" aria-label="创作模式">
+<button data-create="free" aria-pressed="true"><i data-i="play"></i>免费体验</button>
+<button data-create="smart" aria-pressed="false"><i data-i="spark"></i>智能创作</button>
+<button data-create="premium" aria-pressed="false"><i data-i="layers"></i>精品制作</button>
 </div>
+<p class="sub" id="modeCopy" aria-live="polite">无需密钥，公开资料或自带讲稿都能直接做成视频。</p>
+<div class="composer">
+<textarea id="question" rows="2" maxlength="120" placeholder="比如，天空为什么是蓝色的？" aria-label="你的科学问题"></textarea>
+<div id="inputExtra" hidden><textarea id="note" rows="4" maxlength="30000" placeholder="在这里粘贴笔记，或导入文字版 PDF、TXT、MD"></textarea><div class="row"><button class="light" id="pick"><i data-i="upload"></i>选择文件</button><small id="fileInfo">最多 12 MB</small><button id="clearNote">移除</button></div></div>
+<div class="row tools"><button id="attach" title="添加资料" aria-label="添加资料"><i data-i="clip"></i></button><button id="mic" title="语音输入" aria-label="语音输入"><i data-i="mic"></i></button><label class="pill" id="sourcePicker"><i data-i="globe"></i><select id="engine" aria-label="资料来源"><option value="public">公开资料</option><option value="local">本地资料</option></select></label><select class="pill" id="scope" aria-label="搜索范围"><option value="global">中英检索</option><option value="zh">中文优先</option><option value="deep">深度研究</option></select><button id="prefs" class="push"><i data-i="sliders"></i>偏好</button></div>
+</div>
+<div id="examplesFree" class="starterRow"><span>内置动画</span><button data-topic="sky">蓝天</button><button data-topic="rain">彩虹</button><button data-topic="moon">月相</button><button data-topic="sound">声波</button></div>
 <div id="prefPane" class="paper" hidden>
 <div class="grid"><label>讲解层次<select id="level"><option>通俗易懂</option><option>儿童启蒙</option><option>进阶学习</option><option>专业深入</option><option>AI 自适应</option></select></label>
 <label>目标秒数<input id="seconds" type="number" min="15" max="1800" value="60"></label>
 <label>默认配音<select id="defaultVoice"></select></label><label>试听<button class="soft" id="voiceTry"><i data-i="head"></i>试听音色</button><audio id="voiceAudio" hidden controls></audio></label>
 <label>画幅<select id="defaultRatio"><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
 <label class="toggle" id="photoPref">联网匹配高清照片<input type="checkbox" id="autoPhotos" checked></label>
-</div><div class="mini">讲解层次和 15–1800 秒的目标时长用于 DeepSeek 写稿，成片以实际语音为准。公开模式只摘录可用内容。配音音色可自由选择（标签标注免费/付费与单条成本），选择会被记住，下次新建项目沿用；从未选过时默认豆包 Vivi。工作室「声音」里也能随时换音色并试听当前镜头。</div></div>
-<div class="row centered actions"><button class="soft" id="explore"><i data-i="search"></i>先看讲解</button><button class="primary" id="auto"><i data-i="movie"></i>一键生成视频</button></div>
+</div><div class="mini">讲解层次和 15–1800 秒的目标时长用于 DeepSeek 写稿，成片以实际语音为准。公开模式只摘录可用内容。不同模式的音色偏好分别记住。工作室「声音」里可更换音色，已有作品保留原来的选择。</div></div>
+<div class="row centered actions" id="createActions"><button class="soft" id="explore"><i data-i="search"></i>先看讲解</button><button class="primary" id="auto"><i data-i="movie"></i>一键生成视频</button></div>
+<div id="setupBar" class="row centered" hidden><span id="missingServices"></span><button class="primary" id="setupMode">连接服务</button></div>
 <div class="mini" id="privacy"></div>
 <div class="row centered" id="homeProgress" hidden><i class="spinner"></i><span>检索中</span></div>
 </section>
@@ -107,7 +114,10 @@
 <p class="mini">JPG、PNG、MP4、MOV 或 WebM，最多 50 MB。视频截取前 15 秒并静音循环。</p>
 <div class="row"><input id="keyword" placeholder="素材关键词，建议用英语"><button id="findClip" class="soft">找视频</button></div><div id="clipList"></div>
 <p class="mini">搜索 Wikimedia Commons 上标注为 CC0 或公有领域的片段。请核实授权和内容后使用。</p>
-<button class="light wide" id="paint">生成 AI 插画</button><button class="wide" id="resetAsset">还原图解</button>
+<button class="light wide" id="paint">生成 AI 插画</button>
+<button class="soft wide" id="paintMissing" hidden>为缺图分镜生成 AI 插画</button>
+<div id="paintProgress" class="mini" role="status" hidden></div>
+<button class="light wide" id="stopPaint" hidden>完成本张后停止</button><button class="wide" id="resetAsset">还原图解</button>
 <label class="toggle" id="fitWrap" hidden>完整显示导入素材<input type="checkbox" id="fit"></label>
 </div></section>
 <section class="paper"><div class="row"><h3>合成视频</h3><small class="push" id="format"></small></div>
@@ -123,7 +133,28 @@
 <div class="wrap page" id="library" hidden><div class="row heading"><h2>我的作品</h2><button id="open" class="light push"><i data-i="upload"></i>打开项目</button><button class="primary" data-go="home">＋ 新创作</button></div><div id="shelf"></div></div>
 <div class="wrap page" id="learn" hidden><h2>学习空间</h2><div id="stats"></div><div class="reading"><div><section class="paper"><h3>知识地图</h3><div id="map"></div></section><section class="paper"><h3>系列课程</h3><div class="row"><input id="courseName" placeholder="想系统学习的主题"><button id="course" class="soft">规划六节课</button></div><div id="lessons"></div></section></div><aside><section class="paper"><h3>今日推荐</h3><div id="rec"></div></section><section class="paper"><h3>自测与复习</h3><div id="test"></div></section></aside></div></div>
 </main>
-<dialog id="config"><h2>模型设置</h2><p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label><label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini" id="usage"></p><label>本次运行预算上限（元，0 为不限制）<input type="number" id="budget" min="0" max="10000" step="0.5" value="5"></label><div class="row"><button class="light" id="saveBudget">保存预算上限</button><small>默认 5 元，重启服务后重新计数；超限时拒绝新的付费请求。</small></div><h3>AI 插画（生图）</h3><p id="imageState"></p><label>服务商<select id="imageProvider"><option value="none">未配置</option><option value="seedream">即梦 Seedream（火山方舟）</option><option value="custom">自定义 OpenAI 兼容</option></select></label><label>生图 API Key<input type="password" autocomplete="off" id="imageKey" placeholder="仅保留在本地服务内存，不回显"></label><label>模型 ID<input id="imageModel" placeholder="doubao-seedream-5-5-261028"></label><label id="imageUrlWrap" hidden>端点（完整 HTTPS 地址）<input id="imageUrl" placeholder="https://…/images/generations"></label><label>单价估算（元/张）<input type="number" id="imagePrice" min="0" max="100" step="0.01" value="0.13"></label><div class="row"><button class="primary" id="saveImage">保存生图设置</button><button class="light" id="forgetImage">断开生图</button></div><p class="mini">单价默认约 ¥0.13/张只是估算，实际以服务商账单为准，可按你的套餐改。生图费用计入上方本次运行预算上限，超限时拒绝生成、不发请求；相同提示词再次生成命中本地缓存，不重复付费。Seedream 生成图默认保留右下角「AI 生成」标识。密钥只存本地服务内存、不落盘，断开或退出服务即清除；也可用环境变量 YINGZHI_IMAGE_URL / YINGZHI_IMAGE_KEY / YINGZHI_IMAGE_MODEL 预先配置。</p><h3>豆包语音合成（付费配音）</h3><p id="doubaoState"></p><label>豆包语音 API Key<input type="password" autocomplete="off" id="doubaoKey" placeholder="仅保留在本地服务内存，不回显"></label><label>单价估算（元/万计费字符）<input type="number" id="doubaoPrice" min="0" max="1000" step="0.1" value="3"></label><div class="row"><button class="primary" id="saveDoubao">保存豆包语音设置</button><button class="light" id="forgetDoubao">断开豆包语音</button></div><p class="mini">开通步骤：登录火山引擎控制台 → 进入「豆包语音」→ 开通语音合成大模型 2.0（按量付费需保证账户有可用余额或字数包）→ 在控制台「API Key 管理」创建 API Key → 填到这里。新版控制台只需这一个 API Key，不需要 AppID/Access Token；它与火山方舟生图是同一账号下的不同服务，密钥不要混填。单价默认约 ¥3/万计费字符只是估算（汉字计 2 个字符），实际以火山引擎账单为准。费用计入上方本次运行预算上限，超限时拒绝合成、不发请求；相同旁白再次合成命中本地缓存，不重复付费。新建项目默认使用豆包 Vivi 配音（单条约 ¥0.09–0.17）；已有草稿保留自己原来的音色选择。正式合成和试听失败时停止。仅勾选草稿替代并确认后，才将失败段发送给微软在线晓晓。密钥只存本地服务内存、不落盘，断开或退出服务即清除；也可用环境变量 YINGZHI_DOUBAO_TTS_KEY 预先配置。</p><p class="mini">联网写稿、翻译、追问、课程和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p><button class="soft wide" data-close>完成</button></dialog>
+<dialog id="config" aria-labelledby="settingsTitle">
+<div class="row"><h2 id="settingsTitle">模型设置</h2><button class="push soft" data-close>完成</button></div>
+<p class="mini" id="setupTip">免费体验无需配置。智能创作只需连接 DeepSeek。</p>
+<details name="provider" id="dsSection"><summary>DeepSeek · 检索与写稿<span id="dsBadge"></span></summary>
+<p id="keyState"></p><label>DeepSeek API Key<input type="password" autocomplete="off" id="key" placeholder="仅保留在本地服务内存"></label>
+<label>讲解模型<select id="model"><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label>
+<div class="row"><button class="primary" id="connect">验证并连接</button><button class="light" id="forget">断开连接</button></div><p class="mini">联网写稿、翻译、追问、课程和 DeepSeek 配音按服务商规则收费。断开或退出服务会清除内存密钥。公开资料和微软在线音色无需此密钥。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noreferrer">官方价格 ↗</a></p></details>
+<details name="provider" id="imageSection"><summary>AI 插画 · 即梦或自定义<span id="imageBadge"></span></summary>
+<p id="imageState"></p><label>服务商<select id="imageProvider"><option value="none">未配置</option><option value="seedream">即梦 Seedream（火山方舟）</option><option value="custom">自定义 OpenAI 兼容</option></select></label>
+<label>生图 API Key<input type="password" autocomplete="off" id="imageKey" placeholder="仅保留在本地服务内存，不回显"></label>
+<label>模型 ID<input id="imageModel" placeholder="doubao-seedream-5-5-261028"></label>
+<label id="imageUrlWrap" hidden>端点（完整 HTTPS 地址）<input id="imageUrl" placeholder="https://…/images/generations"></label>
+<label>单价估算（元/张）<input type="number" id="imagePrice" min="0" max="100" step="0.01" value="0.13"></label>
+<div class="row"><button class="primary" id="saveImage">保存生图设置</button><button class="light" id="forgetImage">断开生图</button></div><p class="mini">单价默认约 ¥0.13/张只是估算，实际以服务商账单为准，可按你的套餐改。生图费用计入上方本次运行预算上限，超限时拒绝生成、不发请求；相同提示词再次生成命中本地缓存，不重复付费。Seedream 生成图默认保留右下角「AI 生成」标识。密钥只存本地服务内存、不落盘，断开或退出服务即清除；也可用环境变量 YINGZHI_IMAGE_URL / YINGZHI_IMAGE_KEY / YINGZHI_IMAGE_MODEL 预先配置。</p></details>
+<details name="provider" id="speechSection"><summary>豆包语音 · Vivi 和云舟<span id="speechBadge"></span></summary>
+<p id="doubaoState"></p><label>豆包语音 API Key<input type="password" autocomplete="off" id="doubaoKey" placeholder="仅保留在本地服务内存，不回显"></label>
+<label>单价估算（元/万计费字符）<input type="number" id="doubaoPrice" min="0" max="1000" step="0.1" value="3"></label>
+<div class="row"><button class="primary" id="saveDoubao">保存豆包语音设置</button><button class="light" id="forgetDoubao">断开豆包语音</button></div><p class="mini">开通步骤：登录火山引擎控制台 → 进入「豆包语音」→ 开通语音合成大模型 2.0（按量付费需保证账户有可用余额或字数包）→ 在控制台「API Key 管理」创建 API Key → 填到这里。新版控制台只需这一个 API Key，不需要 AppID/Access Token；它与火山方舟生图是同一账号下的不同服务，密钥不要混填。单价默认约 ¥3/万计费字符只是估算（汉字计 2 个字符），实际以火山引擎账单为准。费用计入上方本次运行预算上限，超限时拒绝合成、不发请求；相同旁白再次合成命中本地缓存，不重复付费。精品制作默认使用豆包 Vivi 配音（单条约 ¥0.09–0.17）。已有草稿保留原来的音色。正式合成和试听失败时停止。仅勾选草稿替代并确认后，才将失败段发送给微软在线晓晓。密钥只存本地服务内存、不落盘，断开或退出服务即清除；也可用环境变量 YINGZHI_DOUBAO_TTS_KEY 预先配置。</p></details>
+<details id="budgetSection"><summary>预算与用量<span id="budgetBadge"></span></summary>
+<p class="mini" id="usage"></p><label>本次运行预算上限（元，0 为不限制）<input type="number" id="budget" min="0" max="10000" step="0.5" value="5"></label><div class="row"><button class="light" id="saveBudget">保存预算上限</button><small>默认 5 元，重启服务后重新计数；超限时拒绝新的付费请求。</small></div></details>
+<p class="mini">密钥只在服务运行期间保存在内存中。请在自己的电脑上连接付费服务，云预览请用免费体验。</p>
+</dialog>
 <dialog id="downloads"><h2>导出与发布</h2><div class="grid" id="files"></div><p class="mini">MP4、音频和字幕需要先合成。项目包（.yingzhi）包含项目和引用的本地素材，可整包迁移到另一台电脑；项目 JSON 不包含本地素材。两者都不包含密钥。</p><label class="toggle"><input type="checkbox" id="packageTts">项目包包含配音缓存（体积更大，换机可省重新合成或付费）</label><label>发布平台<select id="platform"><option>哔哩哔哩</option><option>抖音</option><option>小红书</option></select></label><textarea id="copy" rows="5"></textarea><div class="row"><button id="write" class="light">DeepSeek 润色</button><button id="copyText" class="soft">复制文案</button><button class="primary push" data-close>完成</button></div></dialog>
 <div id="chat"><h3>继续追问</h3><div id="messages"></div><textarea rows="2" id="followup" placeholder="能换个例子解释吗？"></textarea><button class="soft wide" id="send">问 DeepSeek</button></div>
 <input type="file" id="docs" accept=".txt,.md,.pdf" hidden><input type="file" id="jsonFile" accept=".json,.yingzhi" hidden><input type="file" id="assetFile" accept=".jpg,.jpeg,.png,.mov,.mp4,.webm" hidden>

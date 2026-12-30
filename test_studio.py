@@ -5,6 +5,20 @@ import numpy as np
 
 
 class StudioTests(unittest.TestCase):
+    def test_free_question_uses_the_topic_and_no_paid_requests(self):
+        for event, verb in (("日食", "出现"), ("地震", "发生")):
+            q = f"为什么会{verb}{event}？"
+            item = dict(title=event, via="科普中国", text="这是一段用于检验检索关键词提取的示例材料。")
+            with (patch("research.wiki", return_value=[]),
+                  patch("sources_cn.kepu", return_value=[item]) as search,
+                  patch("sources_cn.baike", return_value=[]),
+                  patch("research.request", side_effect=AssertionError) as paid):
+                result = research.source_plan(dict(topic=q, engine="public", scope="zh"))
+                search.assert_called_once_with(event)
+                self.assertEqual(result["topic"], q)
+                self.assertEqual(result["scenes"][0]["refs"], [1])
+                paid.assert_not_called()
+
     def test_no_unrelated_fallback(self):
         with (
             patch(
